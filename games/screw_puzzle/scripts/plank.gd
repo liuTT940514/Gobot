@@ -1,8 +1,9 @@
 extends RigidBody2D
 class_name Plank
-## 分层木板刚体。不同层互不碰撞，同层碰撞，避免多层叠压时的物理爆炸。
+## 分层木板刚体。保留真实物理钟摆效果（仅剩一颗螺丝时绕 PinJoint 自然垂摆，
+## 拆掉最后一颗螺丝后自然掉落）；禁用同层木板互碰，避免掉落板卡在同层未拆板上。
 ## C-route 升级：半透明亚克力质感（alpha ~0.70 + 程序化高光边框 Line2D）、锁定木板金色边框、
-## 以及木板移动/掉落退树时通过 "screws" 组轻量刷新下层螺丝遮挡状态。
+## 以及木板摆动/掉落退树时通过 "screws" 组轻量刷新下层螺丝遮挡状态。
 
 @export var layer_index: int = 1
 @export var plank_color: Color = Color("#E6A23C")
@@ -26,16 +27,21 @@ func apply_layer_physics(idx: int) -> void:
 
 	collision_layer = 0
 	collision_mask = 0
-	# 木板占据 Layer 2~6（idx+1），只与同层和 Layer 1 边界碰撞
+	# 木板占据 Layer 2~6（idx+1），只与 Layer 1 边界碰撞，避免同层掉落板卡住
 	set_collision_layer_value(layer_index + 1, true)
 	set_collision_mask_value(1, true)
-	set_collision_mask_value(layer_index + 1, true)
 
 	gravity_scale = 1.0
 	linear_damp = 0.6
 	angular_damp = 1.2
-	# 初始锁定，由螺丝 joint 接管；无 joint 时也能稳定悬停直到被拧开
-	# sleep 会在 joint 销毁后被物理引擎自动唤醒
+
+func register_screw() -> void:
+	# 保留为空实现以兼容 screw.gd 调用；不冻结刚体，保持单螺丝钟摆物理效果
+	pass
+
+func unregister_screw() -> void:
+	# 保留为空实现以兼容 screw.gd 调用；不冻结刚体，保持单螺丝钟摆物理效果
+	pass
 
 func set_plank_color(c: Color) -> void:
 	plank_color = c

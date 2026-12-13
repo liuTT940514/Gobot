@@ -9,8 +9,11 @@
 
 [node name="MainGame" type="Node2D" node_paths=PackedStringArray("level_loader", "jam_manager")]
 script = ExtResource("1_main")
-level_loader = NodePath("../LevelLoader")
-jam_manager = NodePath("../JamManager")
+level_loader = NodePath("LevelLoader")
+jam_manager = NodePath("JamManager")
+
+[node name="Camera2D" type="Camera2D" parent="."]
+position = Vector2(360, 640)
 
 [node name="StaticBoard" type="StaticBody2D" parent="."]
 

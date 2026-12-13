@@ -17,6 +17,7 @@ var in_temp_slot: bool = false
 var screw_index: int = -1
 var plank_index: int = -1
 var bound_plank: Plank = null
+var _registered_planks: Array[Plank] = []
 var is_occluded: bool = false
 
 var is_frozen: bool = false
@@ -175,6 +176,8 @@ func bind_to_plank_explicit(plank: Plank, static_board: StaticBody2D, world_root
 		return
 	max_bound_layer = plank.layer_index
 	active_joints.append(_create_joint(static_board, plank, world_root))
+	plank.register_screw()
+	_registered_planks.append(plank)
 	z_index = max_bound_layer * 10 + 5
 
 ## 点查询兜底：当关卡数据没有 plank_index 时用。
@@ -202,6 +205,8 @@ func bind_to_planks(static_board: StaticBody2D, world_root: Node2D) -> void:
 				bound_plank = body
 			max_bound_layer = maxi(max_bound_layer, body.layer_index)
 			active_joints.append(_create_joint(static_board, body, world_root))
+			body.register_screw()
+			_registered_planks.append(body)
 	if active_joints.size() > 0:
 		z_index = max_bound_layer * 10 + 5
 
@@ -236,6 +241,10 @@ func clear_joints() -> void:
 		if is_instance_valid(joint):
 			joint.queue_free()
 	active_joints.clear()
+	for plank in _registered_planks:
+		if is_instance_valid(plank):
+			plank.unregister_screw()
+	_registered_planks.clear()
 
 ## 拧下后飞向工具箱或临时孔位
 func fly_to_position(target_global_pos: Vector2) -> void:

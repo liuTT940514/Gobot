@@ -21,6 +21,7 @@ var boxes_packed_count: int = 0
 var removal_count: int = 0
 var is_game_over: bool = false
 var hammer_mode: bool = false
+var last_fail_reason: String = ""  ## 供 EGO 恢复时判断是否为炸弹失败
 
 var _level_token: int = 0
 var _flying_to_box_count: int = 0
@@ -74,6 +75,7 @@ func setup_level(box_color_sequence: Array[String], total_screws: int) -> void:
 	_is_auto_collecting = false
 	_cleared_color_credit.clear()
 	is_game_over = false
+	last_fail_reason = ""
 	hammer_mode = false
 	hammer_mode_changed.emit(false)
 	total_screws_in_level = total_screws
@@ -142,7 +144,10 @@ func _get_toolbox_center(box_idx: int) -> Vector2:
 		if is_instance_valid(node):
 			if node is Control:
 				return node.global_position + node.size * 0.5
-			return node.global_position
+			var rect := node.get_node_or_null("ColorRect") as Control
+			if rect != null and is_instance_valid(rect):
+				return rect.global_position + rect.size * 0.5
+			return node.global_position + Vector2(80.0, 55.0)
 	return Vector2(360, 120)
 
 ## 解锁额外工具箱槽位（最多 4 个）。source 为 "ad" 或 "coins"；广告调用由调用方处理。
@@ -157,7 +162,7 @@ func unlock_extra_box(source: String) -> bool:
 	AudioManager.play("extra_box")
 	_fill_empty_boxes()
 	if is_game_over:
-		is_game_over = false
+		apply_ad_recovery()
 	toolbox_updated.emit()
 	_auto_collect_from_temp_slots()
 	return true
@@ -179,6 +184,13 @@ func on_plank_tapped(plank: Plank) -> void:
 		return
 	if plank == null or not is_instance_valid(plank):
 		return
+	var token := _level_token
+	if _flying_to_box_count > 0 or _is_auto_collecting:
+		await _wait_until_slots_settle()
+		if token != _level_token or not hammer_mode or is_game_over:
+			return
+		if plank == null or not is_instance_valid(plank):
+			return
 	hammer_mode = false
 	hammer_mode_changed.emit(false)
 	AudioManager.play("smash")
@@ -202,9 +214,14 @@ func on_plank_tapped(plank: Plank) -> void:
 	for s in bound_screws:
 		if not is_instance_valid(s):
 			continue
+		# 砸板同样要触发障碍联动：解冻同板邻居、解锁 key 螺丝对应的锁板、推进炸弹。
+		# 先把螺丝标为已解绑，再走统一联动（与正常拧螺丝一致）。
 		s.is_pinned = false
 		s.clear_joints()
 		removal_count += 1
+		_on_screw_removed_obstacles(s)
+		if is_game_over:
+			break
 		var color: String = s.screw_color
 		packed_screws_count += 1
 		var matched_box_idx := _find_matching_toolbox(color)
@@ -254,6 +271,22 @@ func on_screw_clicked(screw: Screw) -> void:
 		AudioManager.play("blocked")
 		return
 
+	# 先判断"是否有地方放"，再解绑螺丝。
+	# 若暂存孔已满且正在飞行/自动归集（可能马上腾出位置），本颗螺丝保持钉住不动并延迟判定，
+	# 避免螺丝被解绑后悬空导致永久软锁（求解器语义：第 6 颗无处可去才算失败）。
+	var target_box_idx := _find_matching_toolbox(screw.screw_color)
+	var free_slot_idx := _find_free_temp_slot()
+	if target_box_idx == -1 and free_slot_idx == -1:
+		if _flying_to_box_count > 0 or _is_auto_collecting:
+			# 等飞行/归集结束后再判定，本颗螺丝暂不解绑
+			await _wait_until_slots_settle()
+			target_box_idx = _find_matching_toolbox(screw.screw_color)
+			free_slot_idx = _find_free_temp_slot()
+		if target_box_idx == -1 and free_slot_idx == -1:
+			# 确实无处可去：触发失败，螺丝保持钉住
+			_fail_game("temp_slots_full")
+			return
+
 	var token := _level_token
 	screw.is_pinned = false
 	screw.clear_joints()
@@ -265,22 +298,53 @@ func on_screw_clicked(screw: Screw) -> void:
 	if is_game_over:
 		return
 
-	var target_box_idx := _find_matching_toolbox(screw.screw_color)
 	if target_box_idx != -1:
 		await _move_screw_to_toolbox(screw, target_box_idx)
 		return
 
-	var free_slot_idx := _find_free_temp_slot()
-	if free_slot_idx != -1:
-		temp_slot_screws[free_slot_idx] = screw
-		screw.in_temp_slot = true
-		await screw.fly_to_position(temp_slots[free_slot_idx].global_position)
-		if token != _level_token:
-			return
-		temp_slots_updated.emit()
-		_check_fail_condition()
-	else:
-		_check_fail_condition()
+	# 飞行期间暂存状态可能变化，落地时重新取一个空位
+	if free_slot_idx == -1 or temp_slot_screws[free_slot_idx] != null:
+		free_slot_idx = _find_free_temp_slot()
+	if free_slot_idx == -1:
+		# 保底：理论上不会到这里，失败但螺丝已解绑则直接释放，避免悬空
+		screw.queue_free()
+		_fail_game("temp_slots_full")
+		return
+	temp_slot_screws[free_slot_idx] = screw
+	screw.in_temp_slot = true
+	await screw.fly_to_position(temp_slots[free_slot_idx].global_position)
+	if token != _level_token:
+		return
+	temp_slots_updated.emit()
+	# 第 5 格填满本身不失败（与求解器一致）；失败只在"下一颗无处可去"时触发。
+
+## 等待在途的装箱/归集结束，最多等若干帧，避免死等。
+func _wait_until_slots_settle() -> void:
+	var guard := 0
+	while (_flying_to_box_count > 0 or _is_auto_collecting) and guard < 600:
+		guard += 1
+		await get_tree().process_frame
+
+## 统一失败入口：避免重复触发。
+func _fail_game(reason: String) -> void:
+	if is_game_over:
+		return
+	is_game_over = true
+	last_fail_reason = reason
+	level_failed.emit(reason)
+
+## 广告恢复成功后统一调用：清掉失败态；若上次是炸弹引爆，则给所有在板炸弹延引信，
+## 避免下一颗螺丝点击时立刻再次触发失败。
+func apply_ad_recovery() -> void:
+	is_game_over = false
+	if last_fail_reason == "bomb":
+		var tree := get_tree()
+		if tree != null:
+			for node in tree.get_nodes_in_group("screws"):
+				if node is Screw and node.is_pinned and node.is_bomb:
+					node.bomb_fuse = node.bomb_fuse + 5
+					node.set_bomb(true, node.bomb_fuse, removal_count)
+	last_fail_reason = ""
 
 func _on_screw_removed_obstacles(removed_screw: Screw) -> void:
 	var tree := get_tree()
@@ -306,16 +370,21 @@ func _on_screw_removed_obstacles(removed_screw: Screw) -> void:
 			if node.update_bomb_countdown(removal_count):
 				AudioManager.play("bomb_tick")
 				JuiceFX.shake(0.25, 10.0)
-				is_game_over = true
-				level_failed.emit("bomb")
+				_fail_game("bomb")
 				return
 
+## 同色多箱时优先选择 reserved 最高的箱子（与 validate_levels.py 一致，更快弹出下一箱）。
 func _find_matching_toolbox(color: String) -> int:
+	var best_idx := -1
+	var best_reserved := -1
 	for i in range(active_toolboxes.size()):
 		var box: Dictionary = active_toolboxes[i]
-		if box["color"] == color and not bool(box["replacing"]) and int(box["reserved"]) < int(box["capacity"]):
-			return i
-	return -1
+		var reserved := int(box["reserved"])
+		if box["color"] == color and not bool(box["replacing"]) and reserved < int(box["capacity"]):
+			if reserved > best_reserved:
+				best_reserved = reserved
+				best_idx = i
+	return best_idx
 
 func _find_free_temp_slot() -> int:
 	for i in range(maxi(0, mini(max_unlocked_slots, temp_slot_screws.size()))):
@@ -344,6 +413,10 @@ func _move_screw_to_toolbox(screw: Screw, box_idx: int) -> void:
 	_flying_to_box_count = maxi(0, _flying_to_box_count - 1)
 	if is_instance_valid(screw):
 		screw.queue_free()
+
+	# 若飞行期间该槽位被外部换箱，避免污染已替换的新箱字典
+	if box_idx >= active_toolboxes.size() or active_toolboxes[box_idx] != box:
+		return
 
 	box["count"] = int(box["count"]) + 1
 	packed_screws_count += 1
@@ -441,18 +514,33 @@ func _auto_collect_from_temp_slots() -> void:
 		_check_fail_condition()
 
 func _check_fail_condition() -> void:
+	# 不再因为"第 5 格刚填满"就判负——求解器允许暂存占满 5 格，
+	# 失败只在玩家点击一颗既无匹配箱、又无空位的螺丝时触发（见 on_screw_clicked）。
+	# 这里保留为外部显式调用的保险判定。
 	if is_game_over or _flying_to_box_count > 0 or _is_auto_collecting:
 		return
-	if _find_free_temp_slot() == -1:
-		is_game_over = true
-		level_failed.emit("temp_slots_full")
+	if _find_free_temp_slot() == -1 and not _has_any_matchable_screw():
+		_fail_game("temp_slots_full")
+
+## 场上是否还有任一种颜色能被当前激活箱子接收（用于保底失败判定）。
+func _has_any_matchable_screw() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return true
+	for node in tree.get_nodes_in_group("screws"):
+		if node is Screw and node.is_pinned and not node.in_temp_slot:
+			for box in active_toolboxes:
+				var d: Dictionary = box
+				if d.get("color") == node.screw_color and int(d.get("count", 0)) < int(d.get("capacity", 3)):
+					return true
+	return false
 
 ## 看激励视频解锁第 6 个临时孔位（失败后可继续）
 func unlock_extra_slot_via_ad() -> void:
 	AdManager.show_rewarded(func():
 		if max_unlocked_slots < temp_slots.size():
 			max_unlocked_slots += 1
-		is_game_over = false
+		apply_ad_recovery()
 		_refresh_slot_visuals()
 		temp_slots_updated.emit()
 	)
@@ -460,6 +548,11 @@ func unlock_extra_slot_via_ad() -> void:
 ## 看激励视频清空临时孔位（孔里的螺丝直接计入装箱）
 func clear_temp_slots_via_ad() -> void:
 	AdManager.show_rewarded(func():
+		var token := _level_token
+		if _flying_to_box_count > 0 or _is_auto_collecting:
+			await _wait_until_slots_settle()
+			if token != _level_token:
+				return
 		for i in range(temp_slot_screws.size()):
 			var s = temp_slot_screws[i]
 			if s != null and is_instance_valid(s):
@@ -477,7 +570,7 @@ func clear_temp_slots_via_ad() -> void:
 					_cleared_color_credit[color] = int(_cleared_color_credit.get(color, 0)) + 1
 				s.queue_free()
 			temp_slot_screws[i] = null
-		is_game_over = false
+		apply_ad_recovery()
 		_refresh_slot_visuals()
 		toolbox_updated.emit()
 		temp_slots_updated.emit()

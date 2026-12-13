@@ -77,6 +77,8 @@ func _ready() -> void:
 	current_level = maxi(1, SaveManager.get_level())
 	await get_tree().process_frame
 	_start_level(current_level)
+	# GameSnacks 首帧上报：仅在首次启动时调用一次
+	AdManager.notify_first_frame_ready()
 
 func _bind_ui_nodes() -> void:
 	_box_roots.clear()
@@ -120,8 +122,6 @@ func _start_level(level_id: int) -> void:
 	_refresh_economy_labels()
 	level_loader.load_level(current_level)
 	_refresh_toolboxes()
-	# GameSnacks 首帧上报（仅 Web 生效）
-	AdManager.notify_first_frame_ready()
 
 func _refresh_economy_labels() -> void:
 	if _coins_label:
@@ -167,7 +167,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var params := PhysicsPointQueryParameters2D.new()
 		params.position = get_global_mouse_position()
-		params.collision_mask = 0b11111
+		# 木板占据物理 Layer 2~6（bit 1~5），必须包含 bit 5 才能点到第 5 层板
+		params.collision_mask = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)
 		params.collide_with_bodies = true
 		params.collide_with_areas = false
 		var hits := get_world_2d().direct_space_state.intersect_point(params, 16)
