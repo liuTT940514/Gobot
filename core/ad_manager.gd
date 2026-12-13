@@ -11,8 +11,12 @@ const INTERSTITIAL_COOLDOWN_MSEC: int = 60000
 var _last_interstitial_msec: int = 0
 var _admob_plugin: Object = null
 var _admob_reward_callback: Callable = Callable()
+var _js_callbacks: Array[JavaScriptObject] = []
+var _gs_audio_enabled: bool = true
+var _gs_interstitial_done: bool = false
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	if OS.get_name() == "Android" and Engine.has_singleton("PoingGodotAdMob"):
 		_admob_plugin = Engine.get_singleton("PoingGodotAdMob")
 		_connect_admob_signals()
@@ -26,6 +30,17 @@ func _connect_admob_signals() -> void:
 			_admob_plugin.connect(sig_name, Callable(self, "_on_admob_reward"))
 			break
 
+	for sig_name in [
+		"on_ad_dismissed_full_screen_content",
+		"on_ad_failed_to_show",
+		"on_ad_failed_to_show_full_screen_content",
+		"on_ad_closed",
+		"rewarded_ad_closed",
+		"rewarded_ad_failed_to_show"
+	]:
+		if _admob_plugin.has_signal(sig_name):
+			_admob_plugin.connect(sig_name, Callable(self, "_on_admob_dismissed_or_failed"))
+
 func _on_admob_reward(_amount: int = 1, _label: String = "") -> void:
 	if _admob_reward_callback.is_valid():
 		var cb := _admob_reward_callback
@@ -34,15 +49,74 @@ func _on_admob_reward(_amount: int = 1, _label: String = "") -> void:
 		ad_finished.emit(true)
 		cb.call()
 
+func _on_admob_dismissed_or_failed(_arg1: Variant = null, _arg2: Variant = null) -> void:
+	if _admob_reward_callback.is_valid():
+		_admob_reward_callback = Callable()
+		_set_game_paused(false)
+		ad_finished.emit(false)
+
 func _init_gamesnacks_hooks() -> void:
+	var window := JavaScriptBridge.get_interface("window")
+	if window == null:
+		return
+
+	var audio_cb := JavaScriptBridge.create_callback(_on_gs_audio_changed)
+	var pause_cb := JavaScriptBridge.create_callback(_on_gs_pause)
+	var resume_cb := JavaScriptBridge.create_callback(_on_gs_resume)
+	var interstitial_done_cb := JavaScriptBridge.create_callback(_on_gs_interstitial_done)
+	_js_callbacks.append_array([audio_cb, pause_cb, resume_cb, interstitial_done_cb])
+
+	window._gdAudioCallback = audio_cb
+	window._gdPauseCallback = pause_cb
+	window._gdResumeCallback = resume_cb
+	window._gdInterstitialDoneCallback = interstitial_done_cb
+
 	var js := """
-	if (typeof GameSnacks !== 'undefined' && GameSnacks.audio) {
-		GameSnacks.audio.subscribe(function(enabled) {
-			window._gd_audio_enabled = enabled ? 1 : 0;
-		});
+	if (typeof GameSnacks !== 'undefined') {
+		if (GameSnacks.audio && GameSnacks.audio.subscribe) {
+			GameSnacks.audio.subscribe(function(enabled) {
+				window._gd_audio_enabled = enabled ? 1 : 0;
+				if (window._gdAudioCallback) {
+					window._gdAudioCallback(enabled);
+				}
+			});
+		}
+		if (GameSnacks.game) {
+			if (GameSnacks.game.onPause) {
+				GameSnacks.game.onPause(function() {
+					if (window._gdPauseCallback) {
+						window._gdPauseCallback();
+					}
+				});
+			}
+			if (GameSnacks.game.onResume) {
+				GameSnacks.game.onResume(function() {
+					if (window._gdResumeCallback) {
+						window._gdResumeCallback();
+					}
+				});
+			}
+		}
 	}
 	"""
 	JavaScriptBridge.eval(js, true)
+
+func _on_gs_audio_changed(args: Array) -> void:
+	var enabled := true
+	if args.size() > 0:
+		enabled = bool(args[0])
+	_gs_audio_enabled = enabled
+	if not get_tree().paused:
+		AudioServer.set_bus_mute(0, not _gs_audio_enabled)
+
+func _on_gs_pause(_args: Array = []) -> void:
+	_set_game_paused(true)
+
+func _on_gs_resume(_args: Array = []) -> void:
+	_set_game_paused(false)
+
+func _on_gs_interstitial_done(_args: Array = []) -> void:
+	_gs_interstitial_done = true
 
 ## 激励视频：业务侧传入奖励回调
 func show_rewarded(on_reward_callback: Callable) -> void:
@@ -61,6 +135,8 @@ func show_rewarded(on_reward_callback: Callable) -> void:
 		_simulate_ad_play(on_reward_callback)
 
 func show_interstitial() -> void:
+	if get_tree().paused:
+		return
 	var now := Time.get_ticks_msec()
 	if now - _last_interstitial_msec < INTERSTITIAL_COOLDOWN_MSEC:
 		return
@@ -69,9 +145,29 @@ func show_interstitial() -> void:
 	_set_game_paused(true)
 
 	if OS.get_name() == "Web":
-		JavaScriptBridge.eval("if(typeof GameSnacks!=='undefined'&&GameSnacks.ad){GameSnacks.ad.break({type:'next'});}", true)
+		_gs_interstitial_done = false
+		var js := """
+		if (typeof GameSnacks !== 'undefined' && GameSnacks.ad) {
+			GameSnacks.ad.break({
+				type: 'next',
+				adBreakDone: function() {
+					if (window._gdInterstitialDoneCallback) {
+						window._gdInterstitialDoneCallback();
+					}
+				}
+			});
+		} else if (window._gdInterstitialDoneCallback) {
+			window._gdInterstitialDoneCallback();
+		}
+		"""
+		JavaScriptBridge.eval(js, true)
+		var waited := 0.0
+		while not _gs_interstitial_done and waited < 30.0:
+			await get_tree().create_timer(0.2).timeout
+			waited += 0.2
+	else:
+		await get_tree().create_timer(0.3).timeout
 
-	await get_tree().create_timer(0.3).timeout
 	_set_game_paused(false)
 	ad_finished.emit(false)
 
@@ -125,8 +221,11 @@ func _simulate_ad_play(on_reward_callback: Callable) -> void:
 
 func _set_game_paused(paused: bool) -> void:
 	get_tree().paused = paused
-	AudioServer.set_bus_mute(0, paused)
+	if paused:
+		AudioServer.set_bus_mute(0, true)
+	else:
+		AudioServer.set_bus_mute(0, not _gs_audio_enabled)
 
 func notify_first_frame_ready() -> void:
 	if OS.get_name() == "Web":
-		JavaScriptBridge.eval("if(typeof GameSnacks!=='undefined'&&GameSnacks.game){GameSnacks.game.firstFrameReady();}", true)
+		JavaScriptBridge.eval("if(typeof GameSnacks!=='undefined'&&GameSnacks.game){GameSnacks.game.firstFrameReady();GameSnacks.game.ready();}", true)

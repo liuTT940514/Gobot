@@ -48,7 +48,7 @@ func load_level(level_id: int) -> void:
 		push_error("LevelLoader: 关卡解析失败 " + path)
 		return
 
-	# 1. 实例化木板。先冻结，避免入树后重力下坠导致螺丝与木板错位。
+	# 1. 实例化木板（入树前已设好位姿，无需同帧 freeze 切换）。
 	var spawned_planks: Array[Plank] = []
 	var planks_data: Array = data.get("planks", [])
 	for p_info in planks_data:
@@ -60,7 +60,6 @@ func load_level(level_id: int) -> void:
 		plank.apply_layer_physics(int(p_info.get("layer", 1)))
 		if p_info.has("color"):
 			plank.set_plank_color(Color(str(p_info["color"])))
-		plank.freeze = true  # 绑定 joint 前保持静止
 		board_container.add_child(plank)
 		spawned_planks.append(plank)
 
@@ -90,11 +89,7 @@ func load_level(level_id: int) -> void:
 		else:
 			screw.bind_to_planks(static_board, board_container)
 
-	# 4. 全部绑定完成后解冻，木板由 joint 约束（单螺丝可下垂，多螺丝固定）
-	for plank in spawned_planks:
-		plank.freeze = false
-
-	# 5. 初始化箱子队列
+	# 4. 初始化箱子队列
 	var raw_boxes: Array = data.get("box_sequence", [])
 	var typed_boxes: Array[String] = []
 	for b in raw_boxes:
@@ -103,4 +98,5 @@ func load_level(level_id: int) -> void:
 
 func _clear_current_board() -> void:
 	for child in board_container.get_children():
+		board_container.remove_child(child)
 		child.queue_free()

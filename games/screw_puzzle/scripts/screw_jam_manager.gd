@@ -17,11 +17,16 @@ var total_screws_in_level: int = 0
 var packed_screws_count: int = 0
 var is_game_over: bool = false
 
+var _level_token: int = 0
+var _flying_to_box_count: int = 0
+var _is_auto_collecting: bool = false
+var _cleared_color_credit: Dictionary = {}
+
 @export var temp_slots_container_path: NodePath
 @export var toolbox_a_path: NodePath
 @export var toolbox_b_path: NodePath
 
-var toolbox_nodes: Array[Node2D] = []
+var toolbox_nodes: Array[CanvasItem] = []
 
 func _ready() -> void:
 	_init_slots()
@@ -46,13 +51,17 @@ func _init_slots() -> void:
 	toolbox_nodes.clear()
 	for path in [toolbox_a_path, toolbox_b_path]:
 		var node := get_node_or_null(path)
-		if node is Node2D:
+		if node is CanvasItem:
 			toolbox_nodes.append(node)
 	# 场景里孔位多于 5 个时，默认只解锁 5 个
 	max_unlocked_slots = mini(GameConfig.DEFAULT_TEMP_SLOTS, temp_slots.size())
 	_refresh_slot_visuals()
 
 func setup_level(box_color_sequence: Array[String], total_screws: int) -> void:
+	_level_token += 1
+	_flying_to_box_count = 0
+	_is_auto_collecting = false
+	_cleared_color_credit.clear()
 	is_game_over = false
 	total_screws_in_level = total_screws
 	packed_screws_count = 0
@@ -70,14 +79,54 @@ func setup_level(box_color_sequence: Array[String], total_screws: int) -> void:
 	temp_slots_updated.emit()
 
 func _make_box(color: String) -> Dictionary:
-	return {"color": color, "count": 0, "capacity": GameConfig.BOX_CAPACITY}
+	return {
+		"color": color,
+		"count": 0,
+		"reserved": 0,
+		"capacity": GameConfig.BOX_CAPACITY,
+		"replacing": false
+	}
+
+func _apply_color_credit_to_box(box: Dictionary) -> void:
+	var color: String = str(box["color"])
+	if color == "none":
+		return
+	var available_credit := int(_cleared_color_credit.get(color, 0))
+	if available_credit <= 0:
+		return
+	var capacity := int(box["capacity"])
+	var current_count := int(box["count"])
+	var needed := maxi(0, capacity - current_count)
+	var applied := mini(available_credit, needed)
+	if applied > 0:
+		box["count"] = current_count + applied
+		box["reserved"] = int(box["reserved"]) + applied
+		var remaining := available_credit - applied
+		if remaining > 0:
+			_cleared_color_credit[color] = remaining
+		else:
+			_cleared_color_credit.erase(color)
 
 func _fill_empty_boxes() -> void:
 	for i in range(active_toolboxes.size()):
-		var box: Dictionary = active_toolboxes[i]
-		if box["color"] == "none" and upcoming_box_colors.size() > 0:
-			active_toolboxes[i] = _make_box(upcoming_box_colors.pop_front())
+		while active_toolboxes[i]["color"] == "none" and upcoming_box_colors.size() > 0:
+			var new_box := _make_box(upcoming_box_colors.pop_front())
+			_apply_color_credit_to_box(new_box)
+			active_toolboxes[i] = new_box
+			if int(new_box["count"]) >= int(new_box["capacity"]):
+				active_toolboxes[i] = _make_box("none")
+			else:
+				break
 	toolbox_updated.emit()
+
+func _get_toolbox_center(box_idx: int) -> Vector2:
+	if box_idx >= 0 and box_idx < toolbox_nodes.size():
+		var node := toolbox_nodes[box_idx]
+		if is_instance_valid(node):
+			if node is Control:
+				return node.global_position + node.size * 0.5
+			return node.global_position
+	return Vector2(360, 120)
 
 ## 玩家点击螺丝
 func on_screw_clicked(screw: Screw) -> void:
@@ -89,6 +138,7 @@ func on_screw_clicked(screw: Screw) -> void:
 		AudioManager.play("blocked")
 		return
 
+	var token := _level_token
 	screw.is_pinned = false
 	screw.clear_joints()
 	AudioManager.play("unscrew")
@@ -103,6 +153,8 @@ func on_screw_clicked(screw: Screw) -> void:
 		temp_slot_screws[free_slot_idx] = screw
 		screw.in_temp_slot = true
 		await screw.fly_to_position(temp_slots[free_slot_idx].global_position)
+		if token != _level_token:
+			return
 		temp_slots_updated.emit()
 		_check_fail_condition()
 	else:
@@ -111,7 +163,7 @@ func on_screw_clicked(screw: Screw) -> void:
 func _find_matching_toolbox(color: String) -> int:
 	for i in range(active_toolboxes.size()):
 		var box: Dictionary = active_toolboxes[i]
-		if box["color"] == color and int(box["count"]) < int(box["capacity"]):
+		if box["color"] == color and not bool(box["replacing"]) and int(box["reserved"]) < int(box["capacity"]):
 			return i
 	return -1
 
@@ -128,16 +180,23 @@ func _move_screw_to_toolbox(screw: Screw, box_idx: int) -> void:
 		screw.queue_free()
 		return
 
+	var token := _level_token
 	var box: Dictionary = active_toolboxes[box_idx]
+	box["reserved"] = int(box["reserved"]) + 1
+	_flying_to_box_count += 1
+
+	var target_pos := _get_toolbox_center(box_idx)
+	await screw.fly_to_position(target_pos)
+
+	if token != _level_token:
+		return
+
+	_flying_to_box_count = maxi(0, _flying_to_box_count - 1)
+	if is_instance_valid(screw):
+		screw.queue_free()
+
 	box["count"] = int(box["count"]) + 1
 	packed_screws_count += 1
-
-	var target_pos := Vector2(360, 120)
-	if box_idx < toolbox_nodes.size():
-		target_pos = toolbox_nodes[box_idx].global_position
-
-	await screw.fly_to_position(target_pos)
-	screw.queue_free()
 	toolbox_updated.emit()
 
 	if packed_screws_count >= total_screws_in_level and total_screws_in_level > 0:
@@ -145,33 +204,56 @@ func _move_screw_to_toolbox(screw: Screw, box_idx: int) -> void:
 		level_completed.emit()
 		return
 
-	if int(box["count"]) >= int(box["capacity"]):
+	if int(box["count"]) >= int(box["capacity"]) and not bool(box["replacing"]):
+		box["replacing"] = true
 		AudioManager.play("box_full")
 		await _replace_full_toolbox(box_idx)
+		if token != _level_token:
+			return
 		# 换箱后新颜色可能吃掉临时孔位里的螺丝
 		await _auto_collect_from_temp_slots()
+		if token != _level_token:
+			return
+
+	_check_fail_condition()
 
 func _replace_full_toolbox(box_idx: int) -> void:
+	var token := _level_token
 	if box_idx >= toolbox_nodes.size():
 		_swap_box_data(box_idx)
 		return
 	var box_node := toolbox_nodes[box_idx]
+	if box_node is Control:
+		box_node.pivot_offset = box_node.size * 0.5
 	var tween := create_tween()
 	tween.tween_property(box_node, "scale", Vector2(1.15, 1.15), 0.1)
 	tween.tween_property(box_node, "scale", Vector2.ZERO, 0.15)
 	await tween.finished
+	if token != _level_token:
+		return
 	_swap_box_data(box_idx)
 	box_node.scale = Vector2.ONE
 	toolbox_updated.emit()
 
 func _swap_box_data(box_idx: int) -> void:
-	if upcoming_box_colors.size() > 0:
-		active_toolboxes[box_idx] = _make_box(upcoming_box_colors.pop_front())
-	else:
-		active_toolboxes[box_idx] = _make_box("none")
+	while true:
+		if upcoming_box_colors.size() > 0:
+			var new_box := _make_box(upcoming_box_colors.pop_front())
+			_apply_color_credit_to_box(new_box)
+			active_toolboxes[box_idx] = new_box
+			if int(new_box["count"]) >= int(new_box["capacity"]):
+				continue
+		else:
+			active_toolboxes[box_idx] = _make_box("none")
+		break
+	toolbox_updated.emit()
 
 ## 迭代式自动收集：避免原方案的递归换箱导致栈增长和字典引用错乱。
 func _auto_collect_from_temp_slots() -> void:
+	if _is_auto_collecting:
+		return
+	var token := _level_token
+	_is_auto_collecting = true
 	var guard := 0
 	while guard < 64:
 		guard += 1
@@ -187,14 +269,20 @@ func _auto_collect_from_temp_slots() -> void:
 			s.in_temp_slot = false
 			temp_slots_updated.emit()
 			await _move_screw_to_toolbox(s, box_idx)
+			if token != _level_token:
+				return
 			collected = true
 			if is_game_over:
+				_is_auto_collecting = false
 				return
 		if not collected:
 			break
+	if token == _level_token:
+		_is_auto_collecting = false
+		_check_fail_condition()
 
 func _check_fail_condition() -> void:
-	if is_game_over:
+	if is_game_over or _flying_to_box_count > 0 or _is_auto_collecting:
 		return
 	if _find_free_temp_slot() == -1:
 		is_game_over = true
@@ -216,10 +304,22 @@ func clear_temp_slots_via_ad() -> void:
 		for i in range(temp_slot_screws.size()):
 			var s = temp_slot_screws[i]
 			if s != null and is_instance_valid(s):
+				var color: String = s.screw_color
+				packed_screws_count += 1
+				var matched_box_idx := _find_matching_toolbox(color)
+				if matched_box_idx != -1:
+					var box: Dictionary = active_toolboxes[matched_box_idx]
+					box["count"] = int(box["count"]) + 1
+					box["reserved"] = int(box["reserved"]) + 1
+					if int(box["count"]) >= int(box["capacity"]) and not bool(box["replacing"]):
+						_swap_box_data(matched_box_idx)
+				else:
+					_cleared_color_credit[color] = int(_cleared_color_credit.get(color, 0)) + 1
 				s.queue_free()
 			temp_slot_screws[i] = null
 		is_game_over = false
 		_refresh_slot_visuals()
+		toolbox_updated.emit()
 		temp_slots_updated.emit()
 		if packed_screws_count >= total_screws_in_level and total_screws_in_level > 0:
 			is_game_over = true

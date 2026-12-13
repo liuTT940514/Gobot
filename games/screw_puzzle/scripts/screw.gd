@@ -13,6 +13,9 @@ var max_bound_layer: int = 0
 var active_joints: Array[PinJoint2D] = []
 var in_temp_slot: bool = false
 
+var _base_x: float = 0.0
+var _shake_tween: Tween = null
+
 func _ready() -> void:
 	input_event.connect(_on_input_event)
 	# 螺丝 Area2D 放在 Layer 7，只检测点击，不与木板碰撞
@@ -21,6 +24,7 @@ func _ready() -> void:
 	monitoring = true
 	monitorable = true
 	input_pickable = true
+	_base_x = position.x
 	z_index = 60
 	queue_redraw()
 
@@ -41,23 +45,25 @@ func set_color(key: String) -> void:
 func _on_input_event(_viewport: Node, event: InputEvent, _shape_idx: int) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		clicked.emit(self)
-	elif event is InputEventScreenTouch and event.pressed:
-		clicked.emit(self)
+		get_viewport().set_input_as_handled()
 
 ## 显式绑定：由关卡数据直接指定螺丝穿过哪块木板，绕开物理查询的时序问题。
 ## 这是主路径，稳定可靠。
 func bind_to_plank_explicit(plank: Plank, static_board: StaticBody2D, world_root: Node2D) -> void:
 	clear_joints()
+	_base_x = position.x
 	if plank == null:
 		return
 	max_bound_layer = plank.layer_index
 	active_joints.append(_create_joint(static_board, plank, world_root))
+	z_index = max_bound_layer * 10 + 5
 
 ## 点查询兜底：当关卡数据没有 plank_index 时用。
 func bind_to_planks(static_board: StaticBody2D, world_root: Node2D) -> void:
 	if active_joints.size() > 0:
 		return  # 已显式绑定，不再重复
 	clear_joints()
+	_base_x = position.x
 	max_bound_layer = 0
 
 	var space_state := get_world_2d().direct_space_state
@@ -74,17 +80,18 @@ func bind_to_planks(static_board: StaticBody2D, world_root: Node2D) -> void:
 		if body is Plank:
 			max_bound_layer = maxi(max_bound_layer, body.layer_index)
 			active_joints.append(_create_joint(static_board, body, world_root))
+	if active_joints.size() > 0:
+		z_index = max_bound_layer * 10 + 5
 
 func _create_joint(static_board: StaticBody2D, plank: Plank, world_root: Node2D) -> PinJoint2D:
 	var joint := PinJoint2D.new()
-	# Joint2D 挂在世界根节点（与两个 body 同级），node_a/node_b 用绝对路径
+	# 先设置锚点局部坐标与关节属性，再加入场景树并最后绑定 node_a/node_b，避免 (0,0) 锚点偏移炸飞
+	joint.position = world_root.to_local(global_position)
+	joint.softness = 0.0
+	joint.disable_collision = true
 	world_root.add_child(joint)
 	joint.node_a = static_board.get_path()
 	joint.node_b = plank.get_path()
-	# joint 自身位置 = 锚点（螺丝的世界坐标）
-	joint.global_position = global_position
-	joint.softness = 0.0
-	joint.disable_collision = true
 	return joint
 
 ## 更高层木板是否压在螺丝上（防呆：看着能点却点不动的元凶）
@@ -110,6 +117,9 @@ func clear_joints() -> void:
 
 ## 拧下后飞向工具箱或临时孔位
 func fly_to_position(target_global_pos: Vector2) -> void:
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+		_shake_tween = null
 	z_index = 100
 	monitoring = false
 	var tween := create_tween().set_parallel(true)
@@ -119,8 +129,10 @@ func fly_to_position(target_global_pos: Vector2) -> void:
 	await tween.finished
 
 func play_blocked_shake() -> void:
-	var orig_x := position.x
-	var tween := create_tween()
-	tween.tween_property(self, "position:x", orig_x - 6.0, 0.04)
-	tween.tween_property(self, "position:x", orig_x + 6.0, 0.04)
-	tween.tween_property(self, "position:x", orig_x, 0.04)
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	position.x = _base_x
+	_shake_tween = create_tween()
+	_shake_tween.tween_property(self, "position:x", _base_x - 6.0, 0.04)
+	_shake_tween.tween_property(self, "position:x", _base_x + 6.0, 0.04)
+	_shake_tween.tween_property(self, "position:x", _base_x, 0.04)
