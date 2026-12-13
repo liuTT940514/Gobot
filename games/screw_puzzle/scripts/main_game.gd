@@ -1,3 +1,6 @@
+# games/screw_puzzle/scripts/main_game.gd
+# Fixes: FIX 3 (do not hide fail/recovery panels before ad; hide only on reward success,
+#        and re-show fail panel via AdManager.ad_finished if ad is dismissed/fails)
 extends Node2D
 ## 主场景控制器：驱动关卡、HUD 刷新、道具按钮、EGO 失败恢复弹窗、经济与生命值。
 
@@ -48,6 +51,7 @@ func _ready() -> void:
 	jam_manager.level_completed.connect(_on_level_completed)
 	jam_manager.level_failed.connect(_on_level_failed)
 	jam_manager.hammer_mode_changed.connect(_on_hammer_mode_changed)
+	AdManager.ad_finished.connect(_on_ad_finished)
 
 	if _win_next:
 		_win_next.pressed.connect(_on_next_pressed)
@@ -113,10 +117,7 @@ func _bind_ui_nodes() -> void:
 
 func _start_level(level_id: int) -> void:
 	current_level = level_id
-	if _result_panel:
-		_result_panel.hide()
-	if _recovery_panel:
-		_recovery_panel.hide()
+	_hide_fail_panels()
 	if _level_label:
 		_level_label.text = "LEVEL %d" % current_level
 	_refresh_economy_labels()
@@ -182,30 +183,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			jam_manager.on_plank_tapped(top_plank)
 			get_viewport().set_input_as_handled()
 
-func _on_level_completed() -> void:
-	AudioManager.play("win")
-	var reward := GameConfig.COIN_PER_LEVEL + GameConfig.COIN_PER_BOX * jam_manager.boxes_packed_count
-	SaveManager.add_coins(reward)
-	SaveManager.set_level(current_level + 1)
-	_refresh_economy_labels()
+func _hide_fail_panels() -> void:
 	if _recovery_panel:
 		_recovery_panel.hide()
-	if _result_title:
-		_result_title.text = "LEVEL CLEAR (+%d)" % reward
-	if _win_next:
-		_win_next.show()
-	if _fail_retry:
-		_fail_retry.hide()
-	if _fail_ad_slot:
-		_fail_ad_slot.hide()
-	if _fail_ad_clear:
-		_fail_ad_clear.hide()
 	if _result_panel:
-		_result_panel.show()
-		JuiceFX.pop(_result_panel, 0.8)
+		_result_panel.hide()
 
-func _on_level_failed(_reason: String) -> void:
-	AudioManager.play("fail")
+func _show_fail_panel() -> void:
 	if _result_panel:
 		_result_panel.hide()
 	if _recovery_panel:
@@ -233,6 +217,36 @@ func _on_level_failed(_reason: String) -> void:
 		_result_panel.show()
 		JuiceFX.pop(_result_panel, 0.8)
 
+func _on_ad_finished(rewarded: bool) -> void:
+	if not rewarded and jam_manager != null and jam_manager.is_game_over:
+		_show_fail_panel()
+
+func _on_level_completed() -> void:
+	AudioManager.play("win")
+	var reward := GameConfig.COIN_PER_LEVEL + GameConfig.COIN_PER_BOX * jam_manager.boxes_packed_count
+	SaveManager.add_coins(reward)
+	SaveManager.set_level(current_level + 1)
+	_refresh_economy_labels()
+	if _recovery_panel:
+		_recovery_panel.hide()
+	if _result_title:
+		_result_title.text = "LEVEL CLEAR (+%d)" % reward
+	if _win_next:
+		_win_next.show()
+	if _fail_retry:
+		_fail_retry.hide()
+	if _fail_ad_slot:
+		_fail_ad_slot.hide()
+	if _fail_ad_clear:
+		_fail_ad_clear.hide()
+	if _result_panel:
+		_result_panel.show()
+		JuiceFX.pop(_result_panel, 0.8)
+
+func _on_level_failed(_reason: String) -> void:
+	AudioManager.play("fail")
+	_show_fail_panel()
+
 func _on_extra_box_pressed() -> void:
 	if jam_manager == null or jam_manager.is_game_over or jam_manager.max_active_boxes >= 4:
 		return
@@ -250,17 +264,20 @@ func _on_hammer_pressed() -> void:
 	)
 
 func _on_recovery_continue_pressed() -> void:
-	if _recovery_panel:
-		_recovery_panel.hide()
 	if jam_manager.max_unlocked_slots < jam_manager.temp_slots.size():
-		jam_manager.unlock_extra_slot_via_ad()
+		jam_manager.unlock_extra_slot_via_ad(func():
+			_hide_fail_panels()
+		)
 	elif jam_manager.max_active_boxes < 4:
 		AdManager.show_rewarded(func():
 			jam_manager.unlock_extra_box("ad")
 			_refresh_toolboxes()
+			_hide_fail_panels()
 		)
 	else:
-		jam_manager.clear_temp_slots_via_ad()
+		jam_manager.clear_temp_slots_via_ad(func():
+			_hide_fail_panels()
+		)
 
 func _on_recovery_retry_life_pressed() -> void:
 	if SaveManager.spend_lives(1):
@@ -293,11 +310,11 @@ func _on_retry_pressed() -> void:
 	_start_level(current_level)
 
 func _on_ad_slot_pressed() -> void:
-	if _result_panel:
-		_result_panel.hide()
-	jam_manager.unlock_extra_slot_via_ad()
+	jam_manager.unlock_extra_slot_via_ad(func():
+		_hide_fail_panels()
+	)
 
 func _on_ad_clear_pressed() -> void:
-	if _result_panel:
-		_result_panel.hide()
-	jam_manager.clear_temp_slots_via_ad()
+	jam_manager.clear_temp_slots_via_ad(func():
+		_hide_fail_panels()
+	)

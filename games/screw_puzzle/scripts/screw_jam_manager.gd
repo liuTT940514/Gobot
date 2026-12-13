@@ -1,3 +1,7 @@
+# games/screw_puzzle/scripts/screw_jam_manager.gd
+# Fixes: FIX 1 (race across await _wait_until_slots_settle in on_screw_clicked),
+#        FIX 2 (deferred bomb failure so screw accounting completes before _fail_game),
+#        FIX 3 support (optional on_success callback for ad recovery methods)
 extends Node2D
 class_name ScrewJamManager
 ## Screw Jam 核心调度器：顶部工具箱队列 + 底部临时孔位 + 自动归集 + 障碍物联动 + 道具与广告钩子。
@@ -211,17 +215,17 @@ func on_plank_tapped(plank: Plank) -> void:
 				if is_bound:
 					bound_screws.append(node)
 
+	var bomb_exploded := false
 	for s in bound_screws:
 		if not is_instance_valid(s):
 			continue
 		# 砸板同样要触发障碍联动：解冻同板邻居、解锁 key 螺丝对应的锁板、推进炸弹。
-		# 先把螺丝标为已解绑，再走统一联动（与正常拧螺丝一致）。
+		# 先把螺丝标为已解绑，再走统一联动（与正常拧螺丝一致）；炸弹失败延迟到全部结算完成后再触发。
 		s.is_pinned = false
 		s.clear_joints()
 		removal_count += 1
-		_on_screw_removed_obstacles(s)
-		if is_game_over:
-			break
+		if _on_screw_removed_obstacles(s):
+			bomb_exploded = true
 		var color: String = s.screw_color
 		packed_screws_count += 1
 		var matched_box_idx := _find_matching_toolbox(color)
@@ -246,13 +250,21 @@ func on_plank_tapped(plank: Plank) -> void:
 		level_completed.emit()
 		return
 
+	if bomb_exploded:
+		_fail_game("bomb")
+		return
+
 	if _flying_to_box_count == 0 and not _is_auto_collecting:
 		_auto_collect_from_temp_slots()
 
 ## 玩家点击螺丝
 func on_screw_clicked(screw: Screw) -> void:
+	if not is_instance_valid(screw):
+		return
 	if is_game_over or hammer_mode or not screw.is_pinned or screw.in_temp_slot:
 		return
+
+	var token := _level_token
 
 	if screw.is_blocked_by_upper_plank():
 		screw.play_blocked_shake()
@@ -280,6 +292,10 @@ func on_screw_clicked(screw: Screw) -> void:
 		if _flying_to_box_count > 0 or _is_auto_collecting:
 			# 等飞行/归集结束后再判定，本颗螺丝暂不解绑
 			await _wait_until_slots_settle()
+			if token != _level_token or is_game_over or hammer_mode:
+				return
+			if not is_instance_valid(screw) or not screw.is_pinned or screw.in_temp_slot:
+				return
 			target_box_idx = _find_matching_toolbox(screw.screw_color)
 			free_slot_idx = _find_free_temp_slot()
 		if target_box_idx == -1 and free_slot_idx == -1:
@@ -287,19 +303,20 @@ func on_screw_clicked(screw: Screw) -> void:
 			_fail_game("temp_slots_full")
 			return
 
-	var token := _level_token
 	screw.is_pinned = false
 	screw.clear_joints()
 	AudioManager.play("unscrew")
 
-	# 障碍物联动：计数递增、解冻同板邻居、解锁对应木板、推进炸弹倒计时
+	# 障碍物联动：计数递增、解冻同板邻居、解锁对应木板、推进炸弹倒计时（炸弹失败延迟至螺丝入箱/入槽完成）
 	removal_count += 1
-	_on_screw_removed_obstacles(screw)
-	if is_game_over:
-		return
+	var bomb_exploded := _on_screw_removed_obstacles(screw)
 
 	if target_box_idx != -1:
 		await _move_screw_to_toolbox(screw, target_box_idx)
+		if token != _level_token:
+			return
+		if bomb_exploded:
+			_fail_game("bomb")
 		return
 
 	# 飞行期间暂存状态可能变化，落地时重新取一个空位
@@ -308,7 +325,7 @@ func on_screw_clicked(screw: Screw) -> void:
 	if free_slot_idx == -1:
 		# 保底：理论上不会到这里，失败但螺丝已解绑则直接释放，避免悬空
 		screw.queue_free()
-		_fail_game("temp_slots_full")
+		_fail_game("bomb" if bomb_exploded else "temp_slots_full")
 		return
 	temp_slot_screws[free_slot_idx] = screw
 	screw.in_temp_slot = true
@@ -316,6 +333,8 @@ func on_screw_clicked(screw: Screw) -> void:
 	if token != _level_token:
 		return
 	temp_slots_updated.emit()
+	if bomb_exploded:
+		_fail_game("bomb")
 	# 第 5 格填满本身不失败（与求解器一致）；失败只在"下一颗无处可去"时触发。
 
 ## 等待在途的装箱/归集结束，最多等若干帧，避免死等。
@@ -346,10 +365,10 @@ func apply_ad_recovery() -> void:
 					node.set_bomb(true, node.bomb_fuse, removal_count)
 	last_fail_reason = ""
 
-func _on_screw_removed_obstacles(removed_screw: Screw) -> void:
+func _on_screw_removed_obstacles(removed_screw: Screw) -> bool:
 	var tree := get_tree()
 	if tree == null:
-		return
+		return false
 
 	# 1. 解冻同木板上的冰冻螺丝
 	if removed_screw.plank_index >= 0:
@@ -364,14 +383,16 @@ func _on_screw_removed_obstacles(removed_screw: Screw) -> void:
 			if node is Plank and node.is_locked and node.key_screw_index == removed_screw.screw_index:
 				node.set_locked(false)
 
-	# 3. 推进所有仍在板上的炸弹螺丝倒计时
+	# 3. 推进所有仍在板上的炸弹螺丝倒计时（不直接判负，返回引爆标记由调用方在结算完成后触发）
+	var bomb_exploded := false
 	for node in tree.get_nodes_in_group("screws"):
 		if node is Screw and node != removed_screw and node.is_pinned and node.is_bomb:
 			if node.update_bomb_countdown(removal_count):
-				AudioManager.play("bomb_tick")
-				JuiceFX.shake(0.25, 10.0)
-				_fail_game("bomb")
-				return
+				if not bomb_exploded:
+					AudioManager.play("bomb_tick")
+					JuiceFX.shake(0.25, 10.0)
+				bomb_exploded = true
+	return bomb_exploded
 
 ## 同色多箱时优先选择 reserved 最高的箱子（与 validate_levels.py 一致，更快弹出下一箱）。
 func _find_matching_toolbox(color: String) -> int:
@@ -536,17 +557,19 @@ func _has_any_matchable_screw() -> bool:
 	return false
 
 ## 看激励视频解锁第 6 个临时孔位（失败后可继续）
-func unlock_extra_slot_via_ad() -> void:
+func unlock_extra_slot_via_ad(on_success: Callable = Callable()) -> void:
 	AdManager.show_rewarded(func():
 		if max_unlocked_slots < temp_slots.size():
 			max_unlocked_slots += 1
 		apply_ad_recovery()
 		_refresh_slot_visuals()
 		temp_slots_updated.emit()
+		if on_success.is_valid():
+			on_success.call()
 	)
 
 ## 看激励视频清空临时孔位（孔里的螺丝直接计入装箱）
-func clear_temp_slots_via_ad() -> void:
+func clear_temp_slots_via_ad(on_success: Callable = Callable()) -> void:
 	AdManager.show_rewarded(func():
 		var token := _level_token
 		if _flying_to_box_count > 0 or _is_auto_collecting:
@@ -574,6 +597,8 @@ func clear_temp_slots_via_ad() -> void:
 		_refresh_slot_visuals()
 		toolbox_updated.emit()
 		temp_slots_updated.emit()
+		if on_success.is_valid():
+			on_success.call()
 		if packed_screws_count >= total_screws_in_level and total_screws_in_level > 0:
 			is_game_over = true
 			level_completed.emit()
