@@ -1,4 +1,4 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://games/screw_puzzle/scripts/main_game.gd" id="1_main"]
 [ext_resource type="Script" path="res://games/screw_puzzle/scripts/level_loader.gd" id="2_loader"]
@@ -6,6 +6,38 @@
 [ext_resource type="PackedScene" path="res://games/screw_puzzle/scenes/plank.tscn" id="4_plank"]
 [ext_resource type="PackedScene" path="res://games/screw_puzzle/scenes/screw.tscn" id="5_screw"]
 [ext_resource type="PackedScene" path="res://games/screw_puzzle/scenes/hole.tscn" id="6_hole"]
+[ext_resource type="Script" path="res://games/screw_puzzle/scripts/box_card.gd" id="7_box"]
+[ext_resource type="Script" path="res://games/screw_puzzle/scripts/hud_backdrop.gd" id="8_bg"]
+[ext_resource type="Script" path="res://games/screw_puzzle/scripts/tray_backdrop.gd" id="9_tray"]
+[ext_resource type="FontFile" path="res://assets/fonts/ScrewJamCJK-Bold.otf" id="10_font"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_leftwall"]
+size = Vector2(60, 1600)
+
+[sub_resource type="StyleBoxFlat" id="StyleBox_card"]
+bg_color = Color(1, 0.992, 0.973, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.886, 0.839, 0.761, 1)
+corner_radius_top_left = 30
+corner_radius_top_right = 30
+corner_radius_bottom_right = 30
+corner_radius_bottom_left = 30
+shadow_color = Color(0.16, 0.12, 0.08, 0.22)
+shadow_size = 18
+shadow_offset = Vector2(0, 10)
+
+[sub_resource type="StyleBoxFlat" id="StyleBox_pill_dark"]
+bg_color = Color(0.29, 0.24, 0.20, 0.92)
+corner_radius_top_left = 26
+corner_radius_top_right = 26
+corner_radius_bottom_right = 26
+corner_radius_bottom_left = 26
+shadow_color = Color(0.16, 0.12, 0.08, 0.25)
+shadow_size = 10
+shadow_offset = Vector2(0, 5)
 
 [node name="MainGame" type="Node2D" node_paths=PackedStringArray("level_loader", "jam_manager")]
 script = ExtResource("1_main")
@@ -15,7 +47,29 @@ jam_manager = NodePath("JamManager")
 [node name="Camera2D" type="Camera2D" parent="."]
 position = Vector2(360, 640)
 
+[node name="Backdrop" type="Node2D" parent="."]
+z_index = -100
+script = ExtResource("8_bg")
+
 [node name="StaticBoard" type="StaticBody2D" parent="."]
+
+[node name="LeftWall" type="StaticBody2D" parent="StaticBoard"]
+position = Vector2(-30, 640)
+
+[node name="Shape" type="CollisionShape2D" parent="StaticBoard/LeftWall"]
+shape = SubResource("RectangleShape2D_leftwall")
+
+[node name="RightWall" type="StaticBody2D" parent="StaticBoard"]
+position = Vector2(750, 640)
+
+[node name="Shape" type="CollisionShape2D" parent="StaticBoard/RightWall"]
+shape = SubResource("RectangleShape2D_leftwall")
+
+[node name="TopWall" type="StaticBody2D" parent="StaticBoard"]
+position = Vector2(360, 250)
+
+[node name="Shape" type="CollisionShape2D" parent="StaticBoard/TopWall"]
+shape = SubResource("RectangleShape2D_leftwall")
 
 [node name="BoardContainer" type="Node2D" parent="."]
 
@@ -35,7 +89,13 @@ toolbox_b_path = NodePath("../UILayer/HUD/TopBar/BoxB")
 toolbox_c_path = NodePath("../UILayer/HUD/TopBar/BoxC")
 toolbox_d_path = NodePath("../UILayer/HUD/TopBar/BoxD")
 
+[node name="TrayBackdrop" type="Node2D" parent="."]
+z_index = 4
+script = ExtResource("9_tray")
+slot_centers = PackedVector2Array(96, 1090, 212, 1090, 328, 1090, 444, 1090, 560, 1090, 676, 1090)
+
 [node name="TempSlotsContainer" type="Node2D" parent="."]
+z_index = 6
 
 [node name="Slot0" parent="TempSlotsContainer" instance=ExtResource("6_hole")]
 position = Vector2(96, 1090)
@@ -69,209 +129,194 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 
-[node name="CoinsLabel" type="Label" parent="UILayer/HUD"]
+[node name="Scrim" type="ColorRect" parent="UILayer/HUD"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.12, 0.1, 0.08, 0.62)
+
+[node name="TopLeftPill" type="Panel" parent="UILayer/HUD"]
 offset_left = 18.0
 offset_top = 18.0
-offset_right = 240.0
-offset_bottom = 56.0
-theme_override_font_sizes/font_size = 26
-text = "COINS 0"
+offset_right = 158.0
+offset_bottom = 66.0
+mouse_filter = 2
 
-[node name="LevelLabel" type="Label" parent="UILayer/HUD"]
-offset_left = 270.0
+[node name="TopMidPill" type="Panel" parent="UILayer/HUD"]
+offset_left = 168.0
 offset_top = 18.0
-offset_right = 450.0
-offset_bottom = 56.0
-theme_override_font_sizes/font_size = 30
-text = "LEVEL 1"
-horizontal_alignment = 1
+offset_right = 552.0
+offset_bottom = 66.0
+mouse_filter = 2
+
+[node name="CoinsLabel" type="Label" parent="UILayer/HUD"]
+offset_left = 50.0
+offset_top = 24.0
+offset_right = 158.0
+offset_bottom = 60.0
+text = "0"
+vertical_alignment = 1
 
 [node name="LivesLabel" type="Label" parent="UILayer/HUD"]
-offset_left = 480.0
-offset_top = 18.0
-offset_right = 702.0
-offset_bottom = 56.0
-theme_override_font_sizes/font_size = 26
-text = "LIVES 5"
-horizontal_alignment = 2
+offset_left = 562.0
+offset_top = 24.0
+offset_right = 690.0
+offset_bottom = 60.0
+text = "5"
+vertical_alignment = 1
+
+[node name="LevelLabel" type="Label" parent="UILayer/HUD"]
+offset_left = 168.0
+offset_top = 24.0
+offset_right = 552.0
+offset_bottom = 60.0
+text = "第 1 关"
+horizontal_alignment = 1
+vertical_alignment = 1
 
 [node name="TopBar" type="Node2D" parent="UILayer/HUD"]
 
 [node name="BoxA" type="Node2D" parent="UILayer/HUD/TopBar"]
-position = Vector2(18, 70)
-
-[node name="ColorRect" type="ColorRect" parent="UILayer/HUD/TopBar/BoxA"]
-offset_right = 160.0
-offset_bottom = 110.0
-mouse_filter = 2
-color = Color(0.87, 0.87, 0.87, 1)
-
-[node name="Label" type="Label" parent="UILayer/HUD/TopBar/BoxA"]
-offset_left = 8.0
-offset_top = 70.0
-offset_right = 152.0
-offset_bottom = 108.0
-theme_override_font_sizes/font_size = 26
-text = "—"
-horizontal_alignment = 1
+position = Vector2(98, 156)
+script = ExtResource("7_box")
 
 [node name="BoxB" type="Node2D" parent="UILayer/HUD/TopBar"]
-position = Vector2(190, 70)
-
-[node name="ColorRect" type="ColorRect" parent="UILayer/HUD/TopBar/BoxB"]
-offset_right = 160.0
-offset_bottom = 110.0
-mouse_filter = 2
-color = Color(0.87, 0.87, 0.87, 1)
-
-[node name="Label" type="Label" parent="UILayer/HUD/TopBar/BoxB"]
-offset_left = 8.0
-offset_top = 70.0
-offset_right = 152.0
-offset_bottom = 108.0
-theme_override_font_sizes/font_size = 26
-text = "—"
-horizontal_alignment = 1
+position = Vector2(270, 156)
+script = ExtResource("7_box")
 
 [node name="BoxC" type="Node2D" parent="UILayer/HUD/TopBar"]
 visible = false
-position = Vector2(362, 70)
-
-[node name="ColorRect" type="ColorRect" parent="UILayer/HUD/TopBar/BoxC"]
-offset_right = 160.0
-offset_bottom = 110.0
-mouse_filter = 2
-color = Color(0.87, 0.87, 0.87, 1)
-
-[node name="Label" type="Label" parent="UILayer/HUD/TopBar/BoxC"]
-offset_left = 8.0
-offset_top = 70.0
-offset_right = 152.0
-offset_bottom = 108.0
-theme_override_font_sizes/font_size = 26
-text = "—"
-horizontal_alignment = 1
+position = Vector2(442, 156)
+script = ExtResource("7_box")
 
 [node name="BoxD" type="Node2D" parent="UILayer/HUD/TopBar"]
 visible = false
-position = Vector2(534, 70)
-
-[node name="ColorRect" type="ColorRect" parent="UILayer/HUD/TopBar/BoxD"]
-offset_right = 160.0
-offset_bottom = 110.0
-mouse_filter = 2
-color = Color(0.87, 0.87, 0.87, 1)
-
-[node name="Label" type="Label" parent="UILayer/HUD/TopBar/BoxD"]
-offset_left = 8.0
-offset_top = 70.0
-offset_right = 152.0
-offset_bottom = 108.0
-theme_override_font_sizes/font_size = 26
-text = "—"
-horizontal_alignment = 1
+position = Vector2(614, 156)
+script = ExtResource("7_box")
 
 [node name="ExtraBox" type="Button" parent="UILayer/HUD"]
 offset_left = 18.0
-offset_top = 190.0
-offset_right = 230.0
-offset_bottom = 240.0
-theme_override_font_sizes/font_size = 22
-text = "BOX + (AD)"
+offset_top = 226.0
+offset_right = 234.0
+offset_bottom = 282.0
+text = "加箱"
 
 [node name="Hammer" type="Button" parent="UILayer/HUD"]
-offset_left = 490.0
-offset_top = 190.0
+offset_left = 486.0
+offset_top = 226.0
 offset_right = 702.0
-offset_bottom = 240.0
-theme_override_font_sizes/font_size = 22
-text = "HAMMER (AD)"
+offset_bottom = 282.0
+text = "砸板"
 
 [node name="ResultPanel" type="Panel" parent="UILayer/HUD"]
 visible = false
-offset_left = 90.0
-offset_top = 450.0
-offset_right = 630.0
-offset_bottom = 830.0
+offset_left = 60.0
+offset_top = 400.0
+offset_right = 660.0
+offset_bottom = 880.0
+
+[node name="Badge" type="Control" parent="UILayer/HUD/ResultPanel"]
+offset_left = 245.0
+offset_top = 26.0
+offset_right = 355.0
+offset_bottom = 136.0
+mouse_filter = 2
 
 [node name="Title" type="Label" parent="UILayer/HUD/ResultPanel"]
-offset_left = 20.0
-offset_top = 26.0
-offset_right = 520.0
-offset_bottom = 80.0
-theme_override_font_sizes/font_size = 40
-text = "LEVEL CLEAR"
+offset_left = 30.0
+offset_top = 142.0
+offset_right = 570.0
+offset_bottom = 204.0
+text = "过关"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="UILayer/HUD/ResultPanel"]
+offset_left = 30.0
+offset_top = 212.0
+offset_right = 570.0
+offset_bottom = 254.0
+text = "+12"
 horizontal_alignment = 1
 
 [node name="BtnNext" type="Button" parent="UILayer/HUD/ResultPanel"]
-offset_left = 90.0
-offset_top = 280.0
-offset_right = 450.0
-offset_bottom = 350.0
-theme_override_font_sizes/font_size = 30
-text = "NEXT"
+offset_left = 70.0
+offset_top = 366.0
+offset_right = 530.0
+offset_bottom = 430.0
+text = "下一关"
 
 [node name="BtnRetry" type="Button" parent="UILayer/HUD/ResultPanel"]
-offset_left = 90.0
-offset_top = 120.0
-offset_right = 450.0
-offset_bottom = 190.0
-theme_override_font_sizes/font_size = 30
-text = "RETRY"
+offset_left = 70.0
+offset_top = 366.0
+offset_right = 530.0
+offset_bottom = 430.0
+text = "重试"
 
 [node name="BtnAdSlot" type="Button" parent="UILayer/HUD/ResultPanel"]
-offset_left = 90.0
-offset_top = 200.0
-offset_right = 450.0
-offset_bottom = 260.0
-theme_override_font_sizes/font_size = 24
-text = "+1 SLOT (AD)"
+offset_left = 70.0
+offset_top = 276.0
+offset_right = 530.0
+offset_bottom = 332.0
+text = "加一个孔位"
 
 [node name="BtnAdClear" type="Button" parent="UILayer/HUD/ResultPanel"]
-offset_left = 90.0
-offset_top = 270.0
-offset_right = 450.0
-offset_bottom = 330.0
-theme_override_font_sizes/font_size = 24
-text = "CLEAR SLOTS (AD)"
+offset_left = 70.0
+offset_top = 340.0
+offset_right = 530.0
+offset_bottom = 396.0
+text = "清空暂存孔"
 
 [node name="RecoveryPanel" type="Panel" parent="UILayer/HUD"]
 visible = false
-offset_left = 90.0
-offset_top = 450.0
-offset_right = 630.0
-offset_bottom = 830.0
+offset_left = 60.0
+offset_top = 400.0
+offset_right = 660.0
+offset_bottom = 880.0
+
+[node name="Badge" type="Control" parent="UILayer/HUD/RecoveryPanel"]
+offset_left = 245.0
+offset_top = 26.0
+offset_right = 355.0
+offset_bottom = 136.0
+mouse_filter = 2
 
 [node name="Title" type="Label" parent="UILayer/HUD/RecoveryPanel"]
-offset_left = 20.0
-offset_top = 26.0
-offset_right = 520.0
-offset_bottom = 80.0
-theme_override_font_sizes/font_size = 38
-text = "NEED A HAND?"
+offset_left = 30.0
+offset_top = 142.0
+offset_right = 570.0
+offset_bottom = 204.0
+text = "需要帮忙？"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="UILayer/HUD/RecoveryPanel"]
+offset_left = 30.0
+offset_top = 210.0
+offset_right = 570.0
+offset_bottom = 250.0
+text = "看个短视频，继续这一关"
 horizontal_alignment = 1
 
 [node name="BtnContinue" type="Button" parent="UILayer/HUD/RecoveryPanel"]
-offset_left = 90.0
-offset_top = 115.0
-offset_right = 450.0
-offset_bottom = 180.0
-theme_override_font_sizes/font_size = 26
-text = "CONTINUE (AD)"
+offset_left = 70.0
+offset_top = 272.0
+offset_right = 530.0
+offset_bottom = 336.0
+text = "看广告继续"
 
 [node name="BtnRetryLife" type="Button" parent="UILayer/HUD/RecoveryPanel"]
-offset_left = 90.0
-offset_top = 200.0
-offset_right = 450.0
-offset_bottom = 265.0
-theme_override_font_sizes/font_size = 26
-text = "RETRY (1 LIFE)"
+offset_left = 70.0
+offset_top = 348.0
+offset_right = 530.0
+offset_bottom = 404.0
+text = "重试（消耗 1 生命）"
 
 [node name="BtnRefill" type="Button" parent="UILayer/HUD/RecoveryPanel"]
 visible = false
-offset_left = 90.0
-offset_top = 285.0
-offset_right = 450.0
-offset_bottom = 350.0
-theme_override_font_sizes/font_size = 26
-text = "REFILL LIVES (AD)"
+offset_left = 70.0
+offset_top = 412.0
+offset_right = 530.0
+offset_bottom = 468.0
+text = "补满生命"

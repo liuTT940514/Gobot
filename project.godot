@@ -22,6 +22,7 @@ SaveManager="*res://core/save_manager.gd"
 AudioManager="*res://core/audio_manager.gd"
 JuiceFX="*res://core/juice_fx.gd"
 AdManager="*res://core/ad_manager.gd"
+UITheme="*res://core/ui_theme.gd"
 
 [display]
 

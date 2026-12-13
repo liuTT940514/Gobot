@@ -79,34 +79,56 @@ func _draw() -> void:
 	# 程序化绘制螺丝帽：按形状绘制底盘与外轮廓 + 高光 + 十字槽，零外部贴图
 	var base := GameConfig.color_for(screw_color)
 	var norm_shape := GameConfig.normalize_shape(shape)
-	var outline_color := base.darkened(0.35)
-	var highlight_color := base.lightened(0.35)
+	var outline_color := base.darkened(0.42)
+	var highlight_color := base.lightened(0.40)
+	var mid_color := base.darkened(0.06)
+
+	# 投影：让螺丝从木板上"浮"起来，层次更清楚
+	_draw_shadow()
 
 	match norm_shape:
 		"square":
-			var half := screw_radius * 0.88
+			var half := screw_radius * 0.90
 			var rect := Rect2(-half, -half, half * 2.0, half * 2.0)
+			# 底板（深一档，做金属厚度）
+			draw_rect(Rect2(-half, -half + 3.0, half * 2.0, half * 2.0), mid_color.darkened(0.30), true)
 			draw_rect(rect, base, true)
-			draw_rect(Rect2(-half * 0.75, -half * 0.75, half * 0.7, half * 0.7), highlight_color, true)
-			draw_rect(rect, outline_color, false, 2.0)
+			# 斜向渐变感：左上高光块 + 右下暗块
+			draw_rect(Rect2(-half * 0.78, -half * 0.78, half * 0.74, half * 0.74), highlight_color, true)
+			draw_rect(Rect2(half * 0.10, half * 0.10, half * 0.70, half * 0.70), mid_color, true)
+			draw_rect(rect, outline_color, false, 2.5)
 		"triangle":
-			var p_top := Vector2(0.0, -screw_radius * 1.08)
-			var p_right := Vector2(screw_radius * 0.98, screw_radius * 0.82)
-			var p_left := Vector2(-screw_radius * 0.98, screw_radius * 0.82)
+			var p_top := Vector2(0.0, -screw_radius * 1.10)
+			var p_right := Vector2(screw_radius * 1.00, screw_radius * 0.84)
+			var p_left := Vector2(-screw_radius * 1.00, screw_radius * 0.84)
 			var tri := PackedVector2Array([p_top, p_right, p_left])
+			var tri_low := PackedVector2Array([
+				p_top + Vector2(0, 3), p_right + Vector2(0, 3), p_left + Vector2(0, 3)
+			])
+			draw_colored_polygon(tri_low, mid_color.darkened(0.32))
 			draw_colored_polygon(tri, base)
-			draw_circle(Vector2(-2.0, -2.0), screw_radius * 0.28, highlight_color)
-			draw_line(p_top, p_right, outline_color, 2.0)
-			draw_line(p_right, p_left, outline_color, 2.0)
-			draw_line(p_left, p_top, outline_color, 2.0)
+			draw_colored_polygon(
+				PackedVector2Array([
+					p_top.lerp(p_left, 0.22), p_top.lerp(p_right, 0.22),
+					p_top.lerp(p_right, 0.52), p_top.lerp(p_left, 0.52),
+				]),
+				highlight_color
+			)
+			draw_polyline(PackedVector2Array([p_top, p_right, p_left, p_top]), outline_color, 2.5, true)
 		_:
+			# 圆形：底部深色环 + 主色盘 + 顶部高光弧
+			draw_circle(Vector2(0, 2.5), screw_radius * 1.02, mid_color.darkened(0.34))
 			draw_circle(Vector2.ZERO, screw_radius, base)
-			draw_circle(Vector2(-4, -4), screw_radius * 0.42, highlight_color)
-			draw_arc(Vector2.ZERO, screw_radius, 0.0, TAU, 24, outline_color, 2.0)
+			draw_circle(Vector2(screw_radius * 0.30, screw_radius * 0.34), screw_radius * 0.72, mid_color)
+			draw_arc(Vector2.ZERO, screw_radius * 0.72, 0.0, TAU, 26, highlight_color, screw_radius * 0.26)
+			draw_arc(Vector2.ZERO, screw_radius, 0.0, TAU, 28, outline_color, 2.5)
 
-	var slot_color := base.darkened(0.55)
-	draw_line(Vector2(-screw_radius * 0.45, 0), Vector2(screw_radius * 0.45, 0), slot_color, 3.0)
-	draw_line(Vector2(0, -screw_radius * 0.45), Vector2(0, screw_radius * 0.45), slot_color, 3.0)
+	var slot_color := base.darkened(0.60)
+	# 十字槽：一深一浅做出凹槽感
+	draw_line(Vector2(-screw_radius * 0.46, 1.5), Vector2(screw_radius * 0.46, 1.5), slot_color.lightened(0.18), 3.0)
+	draw_line(Vector2(1.5, -screw_radius * 0.46), Vector2(1.5, screw_radius * 0.46), slot_color.lightened(0.18), 3.0)
+	draw_line(Vector2(-screw_radius * 0.46, 0), Vector2(screw_radius * 0.46, 0), slot_color, 3.0)
+	draw_line(Vector2(0, -screw_radius * 0.46), Vector2(0, screw_radius * 0.46), slot_color, 3.0)
 
 	# 绳索锚点标识：暖棕绳结外圈
 	if has_active_rope() and is_pinned:
@@ -116,16 +138,16 @@ func _draw() -> void:
 	if is_key_screw and is_pinned:
 		draw_arc(Vector2.ZERO, screw_radius + 3.0, 0.0, TAU, 24, Color(1.0, 0.85, 0.2, 0.95), 3.0)
 
-	# 冰冻螺丝：冰蓝光环 + 剩余解冻次数
+	# 冰冻螺丝：冰蓝光环 + 剩余解冻次数（徽章挂在右上角，不遮挡螺丝本体）
 	if is_frozen and is_pinned:
 		draw_circle(Vector2.ZERO, screw_radius, Color(0.55, 0.88, 1.0, 0.45))
 		draw_arc(Vector2.ZERO, screw_radius + 2.0, 0.0, TAU, 24, Color(0.75, 0.96, 1.0, 0.95), 2.5)
-		_draw_badge_number(str(thaw_left), Color(0.95, 1.0, 1.0, 1.0))
+		_draw_badge_at(Vector2(screw_radius * 0.82, -screw_radius * 0.82), str(thaw_left), Color(0.95, 1.0, 1.0, 1.0))
 
-	# 炸弹螺丝：暗红警示环 + 剩余步数
+	# 炸弹螺丝：暗红警示环 + 剩余步数（徽章挂在右上角）
 	if is_bomb and is_pinned:
 		draw_arc(Vector2.ZERO, screw_radius + 2.5, 0.0, TAU, 24, Color(1.0, 0.2, 0.15, 0.95), 3.0)
-		_draw_badge_number(str(maxi(0, _bomb_remaining)), Color(1.0, 0.95, 0.2, 1.0))
+		_draw_badge_at(Vector2(screw_radius * 0.82, -screw_radius * 0.82), str(maxi(0, _bomb_remaining)), Color(1.0, 0.95, 0.2, 1.0))
 
 	# 百叶窗螺丝：开启时显示亮金属框，关闭时绘制深灰百叶遮罩
 	if is_shutter and is_pinned:
@@ -140,13 +162,41 @@ func _draw() -> void:
 				draw_line(Vector2(-half_w, offset_y), Vector2(half_w, offset_y), slat_color, 2.5)
 			draw_arc(Vector2.ZERO, screw_radius + 2.0, 0.0, TAU, 24, Color(0.45, 0.50, 0.58, 0.95), 2.5)
 
+func _draw_shadow() -> void:
+	# 螺丝落在木板上的软投影（椭圆），让螺丝有厚度
+	var c := Vector2(2.0, 4.0)
+	if norm_shape_is_square():
+		draw_rect(Rect2(c - Vector2(screw_radius * 0.86, screw_radius * 0.72), Vector2(screw_radius * 1.72, screw_radius * 1.44)), Color(0, 0, 0, 0.18), true)
+	elif norm_shape_is_triangle():
+		draw_colored_polygon(PackedVector2Array([
+			c + Vector2(0, -screw_radius * 0.85),
+			c + Vector2(screw_radius * 0.86, screw_radius * 0.66),
+			c + Vector2(-screw_radius * 0.86, screw_radius * 0.66),
+		]), Color(0, 0, 0, 0.16))
+	else:
+		draw_circle(c, screw_radius * 0.96, Color(0, 0, 0, 0.18))
+
+func norm_shape_is_square() -> bool:
+	return GameConfig.normalize_shape(shape) == "square"
+
+func norm_shape_is_triangle() -> bool:
+	return GameConfig.normalize_shape(shape) == "triangle"
+
 func _draw_badge_number(text: String, text_color: Color) -> void:
+	_draw_badge_at(Vector2.ZERO, text, text_color)
+
+## 在指定位置画一个带底的小数字徽章（深色圆底 + 白描边，任何颜色上都清晰）
+func _draw_badge_at(center: Vector2, text: String, text_color: Color) -> void:
 	var font := ThemeDB.fallback_font
 	if font == null:
 		return
-	var font_size := 15
-	var pos := Vector2(-4.5 * text.length(), 5.5)
-	draw_string(font, pos + Vector2(1, 1), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0, 0, 0, 0.85))
+	var font_size := 16
+	var badge_r := screw_radius * 0.46
+	draw_circle(center, badge_r + 2.0, Color(0.08, 0.10, 0.14, 0.88))
+	draw_arc(center, badge_r + 2.0, 0.0, TAU, 24, Color(1, 1, 1, 0.78), 2.0)
+	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+	var pos := center + Vector2(-text_size.x * 0.5, font_size * 0.36)
+	draw_string(font, pos + Vector2(1, 1), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0, 0, 0, 0.9))
 	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, text_color)
 
 func set_color(key: String) -> void:
@@ -217,7 +267,7 @@ func set_rope_partner(partner: Screw, partner_idx: int, rope_parent: Node2D = nu
 		_rope_line.default_color = Color(0.86, 0.65, 0.32, 0.92)
 		_rope_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
 		_rope_line.end_cap_mode = Line2D.LINE_CAP_ROUND
-		_rope_line.z_index = 58
+		_rope_line.z_index = 480
 		rope_parent.add_child(_rope_line)
 		_update_rope_line()
 	queue_redraw()
@@ -302,7 +352,7 @@ func bind_to_plank_explicit(plank: Plank, static_board: StaticBody2D, world_root
 	active_joints.append(_create_joint(static_board, plank, world_root))
 	plank.register_screw()
 	_registered_planks.append(plank)
-	z_index = max_bound_layer * 10 + 5
+	z_index = _layer_z(max_bound_layer)
 
 ## 点查询兜底：当关卡数据没有 plank_index 时用。
 func bind_to_planks(static_board: StaticBody2D, world_root: Node2D) -> void:
@@ -332,7 +382,13 @@ func bind_to_planks(static_board: StaticBody2D, world_root: Node2D) -> void:
 			body.register_screw()
 			_registered_planks.append(body)
 	if active_joints.size() > 0:
-		z_index = max_bound_layer * 10 + 5
+		z_index = _layer_z(max_bound_layer)
+
+## 同一层上的多颗螺丝需要互相区分前后顺序，否则会互相穿插。
+## 用 screw_index 做微调：层号 * 100 + 索引，保证「越靠上层越靠前，
+## 同层内靠后生成的螺丝画在上面」，视觉上不会糊成一团。
+func _layer_z(layer: int) -> int:
+	return layer * 100 + clampi(screw_index, 0, 60)
 
 func _create_joint(static_board: StaticBody2D, plank: Plank, world_root: Node2D) -> PinJoint2D:
 	var joint := PinJoint2D.new()
@@ -385,6 +441,19 @@ func fly_to_position(target_global_pos: Vector2) -> void:
 	queue_redraw()
 	z_index = 100
 	monitoring = false
+
+	# 棋盘整体带缩放（BoardContainer.scale），飞行前先脱离缩放父级，
+	# 否则螺丝会带着缩放系数飞到工具箱/托盘，尺寸和旋转中心都会不对。
+	var flight_root: Node = get_tree().current_scene
+	if flight_root == null:
+		flight_root = get_parent()
+	if flight_root != null and get_parent() != flight_root:
+		var keep_pos := global_position
+		remove_child(self)
+		flight_root.add_child(self)
+		global_position = keep_pos
+		scale = Vector2.ONE
+
 	var tween := create_tween().set_parallel(true)
 	tween.tween_property(self, "global_position", target_global_pos, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tween.tween_property(self, "rotation_degrees", rotation_degrees + 360.0, 0.22)

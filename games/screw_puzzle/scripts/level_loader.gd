@@ -9,6 +9,8 @@ class_name LevelLoader
 @export var static_board: StaticBody2D
 @export var board_container: Node2D
 
+const BoardFitter := preload("res://games/screw_puzzle/scripts/board_fitter.gd")
+
 const LEVELS_DIR := "res://games/screw_puzzle/levels/"
 const FALLBACK_POOL_SIZE: int = 100
 const PLANK_SCENE_PATH := "res://games/screw_puzzle/scenes/plank.tscn"
@@ -114,6 +116,24 @@ func load_level(level_id: int) -> void:
 			screw.bind_to_plank_explicit(target_plank, static_board, board_container)
 		else:
 			screw.bind_to_planks(static_board, board_container)
+
+	# 3.5 把所有木板钉在关卡设计的姿态上。
+	# 旧实现让木板一入树就自由下落 + 绕 PinJoint 旋转，几帧内整堆板塌成一团，
+	# 玩家看不清有几层。这里先冻结，等最后一颗螺丝被拧掉时由 Plank 自行解冻。
+	for plank in spawned_planks:
+		plank.pin_current_pose()
+
+	# 3.6 棋盘自适应：按实际内容测量包围盒，缩放并居中到可用区域。
+	# 关卡 JSON 的坐标是按 220x60 的板子在 (360,570) 附近生成的，
+	# 直接摆到 720x1280 屏幕上只占 3% 面积，视觉上非常空。
+	var fit := BoardFitter.compute_transform(
+		BoardFitter.measure(planks_data, screws_data)
+	)
+	var board_scale: float = float(fit["scale"])
+	var board_offset: Vector2 = fit["offset"]
+	if board_container:
+		board_container.scale = Vector2(board_scale, board_scale)
+		board_container.position = board_offset
 
 	# 4. 初始化箱子队列（兼容旧版无 box_shapes 的 JSON）
 	var raw_boxes: Array = data.get("box_sequence", [])

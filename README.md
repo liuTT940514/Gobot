@@ -49,23 +49,44 @@ res://
 │   ├── ad_manager.gd                   # AdMob / GameSnacks / 编辑器模拟（Autoload: AdManager）
 │   ├── save_manager.gd                 # 关卡/金币/生命存档（Autoload: SaveManager）
 │   ├── audio_manager.gd                # 程序化合成音效池（Autoload: AudioManager）
-│   └── juice_fx.gd                     # 震屏/弹出/飞入动效（Autoload: JuiceFX）
+│   ├── juice_fx.gd                     # 震屏/弹出/飞入动效（Autoload: JuiceFX）
+│   ├── ui_theme.gd                     # 调色板 + StyleBox/字体工厂（Autoload: UITheme）
+│   ├── ui_icons.gd                     # 程序化矢量图标（金币/心/锤/加号/星/锁/九宫格）
+│   └── ui_widgets.gd                   # 通用组件：胶囊、卡片、图标数值、遮罩、木纹托盘
+├── assets/fonts/
+│   └── ScrewJamCJK-Bold.otf            # 思源黑体 Bold 子集（仅游戏用到的 171 字，8.6MB→70KB）
 ├── games/screw_puzzle/
 │   ├── scenes/
 │   │   ├── main_game.tscn              # 主场景 + 完整 HUD（道具/经济/EGO 弹窗）
 │   │   └── plank.tscn / screw.tscn / hole.tscn   # hole.tscn 是 6 个暂存孔位的实例来源
 │   ├── scripts/
-│   │   ├── main_game.gd                # 关卡调度、HUD、道具按钮、胜负/挽回弹窗
-│   │   ├── level_loader.gd             # JSON 动态加载、关节绑定、障碍注入
+│   │   ├── main_game.gd                # 关卡调度、HUD 皮肤化、道具按钮、胜负/挽回弹窗
+│   │   ├── level_loader.gd             # JSON 动态加载、关节绑定、障碍注入、棋盘自适应缩放
 │   │   ├── screw_jam_manager.gd        # 箱子队列/暂存槽/并发锁/障碍联动/道具经济
-│   │   ├── screw.gd                    # 点击、遮挡几何判定、冰封/炸弹状态
-│   │   ├── plank.gd                    # 分层物理木板、半透明亚克力渲染、锁定态
-│   │   └── hole.gd                     # 暂存孔位
+│   │   ├── screw.gd                    # 点击、遮挡几何判定、冰封/炸弹状态、金属渐变绘制
+│   │   ├── plank.gd                    # 分层物理木板、投影、半透明亚克力渲染、锁定/钉定
+│   │   ├── hole.gd                     # 暂存孔位内圈（托盘本体由 tray_backdrop 绘制）
+│   │   ├── board_fitter.gd             # 运行时测量棋盘包围盒并缩放居中
+│   │   ├── box_card.gd                 # 工具箱卡片（色带 + 形状徽章 + 进度点）
+│   │   ├── hud_backdrop.gd             # 背景层：竖向渐变 + 木板桌面
+│   │   └── tray_backdrop.gd            # 底部暂存槽木纹托盘
 │   └── levels/level_001..100.json      # 100 关（全部经双验证器校验）
 └── tools/
     ├── generate_levels.py              # 关卡生成器（含节奏曲线与障碍注入）
-    └── validate_levels.py              # DFS 求解器 + 反贪心过滤器（可独立运行）
+    ├── validate_levels.py              # DFS 求解器 + 反贪心过滤器（可独立运行）
+    └── subset_font.py                  # 扫描代码里的中文字符，重裁字体子集
 ```
+
+### UI 体系速览
+
+视觉全部程序化绘制，零贴图。改配色只动 `core/ui_theme.gd` 顶部的调色板常量，全场景自动跟随：
+
+- **调色板**：米白底 `#F3EDE2→#E3D9C8`、墨色文字 `#2B2622`、卡片 `#FFFDF8`、金 `#FFC53D`、绿 `#1FA97A`、珊瑚 `#FF6B5B`、靛蓝 `#3E5CFF`
+- **立体按钮**：`StyleBoxFlat` 的 `border_width_bottom` 做底边厚度，按下时把底边压薄并加大上边距，模拟物理下沉
+- **图标**：`ui_icons.gd` 用 `draw_circle` / `draw_colored_polygon` / 心形参数方程画，任意尺寸不失真
+- **棋盘自适应**：`board_fitter.gd` 按旋转矩形投影算出真实包围盒，缩放（实测 L1≈2.0×）后居中到 `SAFE_AREA`，不改关卡 JSON 以免验证失效
+- **z 序**：木板 `layer*100`、螺丝 `layer*100 + screw_index`，同层多颗螺丝不再互相穿插
+- **中文字体**：`tools/subset_font.py --collect` 扫出实际用字再裁子集，包体从 8.6MB 降到 70KB；新增文案后重跑一次即可
 
 ## 三、验证状态（2026-12-13）
 
@@ -76,6 +97,8 @@ res://
 | 100 关可解性 | 100/100 PASS（独立验证器复核） |
 | 反贪心过滤 | 全部通过；前 2 关宽松教学，第 3 关起胜率下降，中后期大量 0% |
 | 真实引擎加载 | L1=9 螺丝/2 板、L10=21/5、L35=30/5，关节绑定与遮挡几何均正常 |
+| UI 改版后回归 | 100/100 PASS；24 颗螺丝点击全命中；缩放后坐标换算 `expected == actual`，`RESULT=HIT_OK` |
+| 字体子集 | 171 字符 / 70KB（原 8.6MB），导入无报错 |
 | Web 导出 | 成功（`D:/build/web/index.html`）；包体 ~32MB（官方模板含完整 3D 引擎，需自定义构建才能压到 8MB） |
 
 ## 四、关卡改动守则
@@ -103,3 +126,5 @@ python tools/validate_levels.py
 - 按实测数据调 `validate_levels.py` 的贪心过滤阈值，平衡难度
 - 4399 等渠道：准备封面/宣传图，`ad_manager.gd` 补渠道 `h5api` 分支
 - 多语言：UI 文本集中在 `main_game.gd` 与 `.tscn`，可替换为图标
+- UI 继续打磨：加过关粒子/连击飘字、螺丝拧动的旋转动画、工具箱卡片的换箱扫光
+- 音效补强：换箱、暂存孔满、道具使用的独立音色
