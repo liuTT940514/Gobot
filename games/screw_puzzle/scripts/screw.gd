@@ -124,6 +124,11 @@ func _draw() -> void:
 			draw_arc(Vector2.ZERO, screw_radius, 0.0, TAU, 28, outline_color, 2.5)
 
 	var slot_color := base.darkened(0.60)
+	# 被上层板压住时，在本体外围补一圈浅色轮廓：
+	# modulate 会把描边一起压暗，没有这圈轮廓，被压住的螺丝会整个融进木板，
+	# 玩家就看不出「那里还有一颗螺丝」——可解性提示会丢失。
+	if is_occluded and is_pinned:
+		_draw_fog_outline(norm_shape, screw_radius)
 	# 十字槽：一深一浅做出凹槽感
 	draw_line(Vector2(-screw_radius * 0.46, 1.5), Vector2(screw_radius * 0.46, 1.5), slot_color.lightened(0.18), 3.0)
 	draw_line(Vector2(1.5, -screw_radius * 0.46), Vector2(1.5, screw_radius * 0.46), slot_color.lightened(0.18), 3.0)
@@ -184,6 +189,23 @@ func norm_shape_is_triangle() -> bool:
 
 func _draw_badge_number(text: String, text_color: Color) -> void:
 	_draw_badge_at(Vector2.ZERO, text, text_color)
+
+## 被上层板压住时，在螺丝外围补一圈浅色轮廓。
+## 让「雾里的螺丝」依然认得出来，同时暗示它埋在下面、暂时点不到。
+func _draw_fog_outline(norm_shape: String, r: float) -> void:
+	var fog := Color(1.0, 1.0, 1.0, 0.55)
+	match norm_shape:
+		"square":
+			var half := r * 0.90
+			draw_rect(Rect2(-half, -half, half * 2.0, half * 2.0), fog, false, 3.0)
+		"triangle":
+			var p_top := Vector2(0.0, -r * 1.10)
+			var p_right := Vector2(r * 1.00, r * 0.84)
+			var p_left := Vector2(-r * 1.00, r * 0.84)
+			draw_polyline(PackedVector2Array([p_top, p_right, p_left, p_top]), fog, 3.0, true)
+		_:
+			draw_arc(Vector2.ZERO, r, 0.0, TAU, 28, fog, 3.0)
+
 
 ## 在指定位置画一个带底的小数字徽章（深色圆底 + 白描边，任何颜色上都清晰）
 func _draw_badge_at(center: Vector2, text: String, text_color: Color) -> void:
@@ -326,10 +348,14 @@ func _update_visual_state() -> void:
 		modulate = Color(0.58, 0.62, 0.68, 0.92)
 		return
 	if is_occluded:
+		# 被上层板压住的螺丝要"沉下去"：压暗 + 去饱和，
+		# 但不能压到接近木板色，否则玩家会以为那里根本没有螺丝，
+		# 也就不知道该去拆哪块板——这是可解性提示，不能丢。
+		# 保留 0.78 以上的亮度和轮廓线，足够认出"这是一颗螺丝"。
 		if is_frozen:
-			modulate = Color(0.45, 0.65, 0.78, 0.75)
+			modulate = Color(0.60, 0.70, 0.82, 0.86)
 		else:
-			modulate = Color(0.5, 0.5, 0.5, 0.75)
+			modulate = Color(0.72, 0.72, 0.76, 0.88)
 	elif is_frozen:
 		modulate = Color(0.75, 0.92, 1.0, 1.0)
 	else:

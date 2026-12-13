@@ -110,8 +110,10 @@ func _ensure_rim_line() -> void:
 
 func _apply_visual() -> void:
 	if is_instance_valid(_visual):
-		# 半透明亚克力质感：保留色相，alpha 0.70 透出下层轮廓
-		_visual.color = Color(plank_color.r, plank_color.g, plank_color.b, 0.70)
+		# 半透明亚克力质感。
+		# alpha 不能太高：多层板叠加后会混出脏色（红板压黄板变成浑浊橙）。
+		# 0.55 既有"透出下层"的层次感，又不会把颜色搅浑。
+		_visual.color = Color(plank_color.r, plank_color.g, plank_color.b, 0.55)
 	_ensure_shadow()
 	if is_instance_valid(_shadow_poly):
 		_shadow_poly.color = Color(0.10, 0.07, 0.04, 0.22 if is_locked else 0.26)

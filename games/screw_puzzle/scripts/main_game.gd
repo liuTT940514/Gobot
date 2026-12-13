@@ -27,6 +27,7 @@ var _top_left_pill: Panel
 var _top_mid_pill: Panel
 var _scrim: ColorRect
 var _lives_pill: Panel
+var _level_flag: Node2D
 var _coin_glyph: Node2D
 var _heart_glyph: Node2D
 
@@ -137,39 +138,39 @@ func _bind_ui_nodes() -> void:
 
 ## 把所有默认控件的皮肤统一刷一遍（颜色、圆角、字体、图标）
 func _apply_ui_skin() -> void:
-	# 顶栏三个胶囊
+	# 顶栏三个胶囊：同族样式（金币 / 关卡 / 生命）
 	if _top_left_pill:
-		_top_left_pill.add_theme_stylebox_override("panel", UITheme.pill(UITheme.CARD, 48.0))
+		_top_left_pill.add_theme_stylebox_override("panel", UITheme.top_pill(48.0))
 	if _top_mid_pill:
-		_top_mid_pill.add_theme_stylebox_override("panel", UITheme.pill(Color("#2B2622E8"), 48.0))
+		_top_mid_pill.add_theme_stylebox_override("panel", UITheme.top_pill(48.0))
 	if _level_label:
-		UITheme.style_label(_level_label, 28, Color("#FFF6E2"))
+		UITheme.style_label(_level_label, 26, UITheme.INK)
 
 	# 金币 / 生命数值
 	if _coins_label:
-		UITheme.style_label(_coins_label, 27, UITheme.INK)
+		UITheme.style_label(_coins_label, 26, UITheme.INK)
 	if _lives_label:
-		UITheme.style_label(_lives_label, 27, UITheme.INK)
+		UITheme.style_label(_lives_label, 26, UITheme.INK)
 
 	# 金币图标（胶囊左端）
 	_coin_glyph = _spawn_glyph("coin", Vector2(36, 42), 28.0)
-	_heart_glyph = _spawn_glyph("heart", Vector2(550, 42), 28.0)
-	# 生命胶囊底板（金币条右侧对称位置）
+	_heart_glyph = _spawn_glyph("heart", Vector2(586, 42), 26.0)
+	# 关卡胶囊的旗帜图标
+	if _level_flag == null or not is_instance_valid(_level_flag):
+		_level_flag = _spawn_glyph("flag", Vector2(186, 26), 30.0)
+	# 生命胶囊底板（与金币胶囊对称靠右）
 	if _lives_pill == null:
 		_lives_pill = Panel.new()
 		_lives_pill.name = "LivesPill"
 		_lives_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_lives_pill.add_theme_stylebox_override("panel", UITheme.pill(UITheme.CARD, 48.0))
-		_lives_pill.position = Vector2(530, 18)
-		_lives_pill.size = Vector2(172, 48)
 		var hud := get_node_or_null("UILayer/HUD")
 		if hud:
 			hud.add_child(_lives_pill)
 			hud.move_child(_lives_pill, 3)
 	if _lives_pill:
-		_lives_pill.add_theme_stylebox_override("panel", UITheme.pill(UITheme.CARD, 48.0))
-		_lives_pill.position = Vector2(530, 18)
-		_lives_pill.size = Vector2(172, 48)
+		_lives_pill.add_theme_stylebox_override("panel", UITheme.top_pill(48.0))
+		_lives_pill.position = Vector2(570, 18)
+		_lives_pill.size = Vector2(132, 48)
 
 	# 道具按钮：加箱（金色）/ 砸板（蓝灰）
 	if _btn_extra_box:
@@ -249,11 +250,12 @@ func _apply_ui_skin() -> void:
 	if _fail_retry:
 		_fail_retry.text = "重试"
 
-	# 弹窗顶部徽章：过关=星星，失败挽回=播放图标
+	# 弹窗顶部徽章：过关=星星，失败挽回=爱心（"帮你一把"的语气，
+	# 比播放三角更贴合挽回页的语义）
 	if _result_badge:
 		_fill_badge(_result_badge, "star", UITheme.GOLD)
 	if _recovery_badge:
-		_fill_badge(_recovery_badge, "play", UITheme.TEAL)
+		_fill_badge(_recovery_badge, "heart", UITheme.CORAL)
 
 
 ## 给弹窗徽章位置填一个矢量图标
@@ -330,8 +332,34 @@ func _refresh_toolboxes() -> void:
 		else:
 			if root:
 				root.hide()
+	_layout_toolboxes(boxes.size())
 	if _btn_extra_box:
 		_btn_extra_box.visible = jam_manager.max_active_boxes < 4
+
+
+## 工具箱卡片按可见数量重新排布并居中。
+## 场景里 4 个卡位是按 4 个箱子排的，实际常见只有 2~3 个，
+## 不重排就会挤在左边、右边留一大片空，看起来很歪。
+func _layout_toolboxes(count: int) -> void:
+	if count <= 0:
+		return
+	var card_w := 160.0
+	var gap := 12.0
+	# 可用宽度：留 18px 边距
+	var avail := 720.0 - 36.0
+	# 卡片超过可用宽度就等比缩小间距，最小留 6px
+	var total := card_w * count + gap * (count - 1)
+	if total > avail:
+		gap = maxf(6.0, (avail - card_w * count) / float(count - 1))
+		total = card_w * count + gap * (count - 1)
+	var start_x := (720.0 - total) * 0.5
+	for i in range(mini(count, _box_roots.size())):
+		var root := _box_roots[i]
+		if root == null:
+			continue
+		var card: Node2D = root
+		# 卡片以自身中心为锚点，位置要减去半个卡宽
+		card.position = Vector2(start_x + card_w * 0.5 + i * (card_w + gap), 156.0)
 
 func _refresh_one_box(boxes: Array, idx: int, card: Node2D) -> void:
 	if idx >= boxes.size() or card == null:

@@ -54,6 +54,17 @@ static func card(color: Color = CARD, radius: int = 26, border_width: int = 3, b
 static func pill(color: Color, height: int = 48) -> StyleBoxFlat:
 	return box(color, int(height * 0.5))
 
+
+## 顶栏胶囊：白底 + 墨色细描边 + 柔和投影。
+## 三个胶囊（金币 / 关卡 / 生命）必须同族，
+## 否则中间那个换个深色底就会像"拼上去的"，显得割裂。
+static func top_pill(height: int = 48) -> StyleBoxFlat:
+	var sb := box(CARD, int(height * 0.5), 2, CARD_EDGE)
+	sb.shadow_color = SHADOW
+	sb.shadow_size = 6
+	sb.shadow_offset = Vector2(0, 3)
+	return sb
+
 # ── 按钮样式：立体感 = 顶部亮色 + 底部深色描边 + 下沉位移 ──────────
 static func button_styles(base: Color, radius: int = 22, depth: int = 5) -> Dictionary:
 	var deep := base.darkened(0.30)

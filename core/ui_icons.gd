@@ -40,6 +40,8 @@ class Glyph:
 				_draw_lock(r)
 			"grid":
 				_draw_grid(r)
+			"flag":
+				_draw_flag(r)
 			_:
 				draw_circle(Vector2.ZERO, r * 0.8, tint)
 
@@ -109,3 +111,21 @@ class Glyph:
 		for gx in [-1, 1]:
 			for gy in [-1, 1]:
 				draw_rect(Rect2(gx * cell * 0.55 - cell * 0.5, gy * cell * 0.55 - cell * 0.5, cell, cell), tint, true)
+
+	func _draw_flag(r: float) -> void:
+		# 小旗子：深色细杆 + 金色三角旗面，用来标记关卡数
+		var pole := Color("#6B6157")
+		draw_line(Vector2(-r * 0.42, -r * 0.82), Vector2(-r * 0.42, r * 0.84), pole, maxf(2.0, r * 0.18))
+		var flag := PackedVector2Array([
+			Vector2(-r * 0.34, -r * 0.78),
+			Vector2(r * 0.76, -r * 0.42),
+			Vector2(-r * 0.34, -r * 0.02),
+		])
+		draw_colored_polygon(flag, Color("#FFC53D"))
+		# 旗面下缘暗一点，做出折角
+		var fold := PackedVector2Array([
+			Vector2(-r * 0.34, -r * 0.02),
+			Vector2(r * 0.76, -r * 0.42),
+			Vector2(r * 0.40, -r * 0.20),
+		])
+		draw_colored_polygon(fold, Color("#E09B18"))

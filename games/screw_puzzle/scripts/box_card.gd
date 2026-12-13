@@ -39,8 +39,11 @@ func _draw() -> void:
 	var empty := color_key == "none"
 	var accent := Color("#CFC6B6") if empty else GameConfig.color_for(color_key)
 
-	# 卡片阴影
-	draw_rect(Rect2(rect.position + Vector2(0, 6), rect.size), Color(0.16, 0.12, 0.08, 0.16), true)
+	# 卡片阴影（跟卡片同形，否则直角阴影会露在圆角外面，看着很脏）
+	draw_colored_polygon(
+		_rounded_rect(Rect2(rect.position + Vector2(0, 6), rect.size), 20.0),
+		Color(0.16, 0.12, 0.08, 0.16)
+	)
 	# 卡片主体
 	var body := _rounded_rect(rect, 20.0)
 	draw_colored_polygon(body, UITheme.CARD)
