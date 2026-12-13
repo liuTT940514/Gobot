@@ -1,84 +1,118 @@
+# tools/generate_levels.py
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""批量生成《Screw Jam》防死局关卡 JSON（含 C-route 难度曲线与 3 种递进障碍）。
+"""Generate 100 challenging, solver-verified Screw Jam level JSONs.
 
-防死局原理：
-  1) 每种颜色的螺丝总数严格是 3 的倍数（BOX_CAPACITY）。
-  2) 用"逆向拓扑出栈"：先按 layer 从高到低（可拧出顺序）给螺丝染色，
-     再按该顺序统计每 3 颗同色生成一个箱子，保证 box_sequence 与可解锁顺序一致。
-  3) 打乱只在"同一 layer 内部"做，绝不跨层交换，否则会把底层颜色提到箱序前面导致必死。
-  4) 螺丝坐标约束在所属木板碰撞体范围内（plank 碰撞体 220x60 => x±90, y±20），
-     否则 point query 打不到木板，PinJoint 建立失败。
-  5) 障碍物防死局约束：
-     - 冰冻螺丝（level >= 10）：所在木板至少有 2 颗非冰冻邻居螺丝可供解冻。
-     - 锁定木板（level >= 20）：钥匙螺丝位于其他未锁定木板（优先高层）且非冰冻。
-     - 炸弹螺丝（level >= 35）：优先放在顶层未锁定木板上，fuse >= 3，确保步数内可达。
-
-用法： python tools/generate_levels.py [输出目录]
+Usage:
+    python tools/generate_levels.py [output_dir]
 """
+
+from __future__ import annotations
+
 import json
 import math
 import os
 import random
 import sys
+from collections import Counter
+from typing import Dict, List, Optional, Tuple
+
+# Ensure sibling tools/validate_levels.py is importable regardless of CWD.
+_TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
+from validate_levels import (  # noqa: E402
+    BOX_CAPACITY,
+    ValidationReport,
+    validate_level,
+)
 
 COLORS = ["red", "blue", "green", "yellow", "purple"]
 PLANK_PALETTE = ["#E6A23C", "#67C23A", "#409EFF", "#F56C6C", "#909399"]
-BOX_CAPACITY = 3
 MAX_LAYERS = 5
 LEVEL_COUNT = 100
+MASTER_SEED = 20261212
+MAX_CANDIDATES_PER_LEVEL = 200
 
-# 竖屏 720x1280，游戏区约 y 480~780
-AREA_CX_RANGE = (320, 400)
-AREA_CY_RANGE = (520, 720)
-PLANK_W = 220
-PLANK_H = 60
+# Portrait 720x1280 playfield bounds
+AREA_CX_RANGE = (310, 410)
+AREA_CY_RANGE = (520, 700)
 SCREW_DX = 90
 SCREW_DY = 20
 
 
-def generate_level(level_id: int, rng: random.Random) -> dict:
-    num_layers = min(2 + (level_id - 1) // 12, MAX_LAYERS)
-    # C-route 难度曲线：颜色 2~5，每色 1~3 组，总螺丝数上限 3*5*3 = 45（可控在 36~60 区间内）
-    num_colors = min(2 + (level_id - 1) // 20, len(COLORS))
-    groups_per_color = max(1, min(1 + (level_id - 1) // 10, 3))
-    active_colors = COLORS[:num_colors]
+def _level_spec(level_id: int) -> Tuple[int, int, int, bool]:
+    """Return (num_colors, total_screws, num_planks, is_boss) for the difficulty curve.
 
-    color_groups = []
-    for c in active_colors:
-        for _ in range(groups_per_color):
-            color_groups.append(c)
+    - Levels 1-2: tutorial (2-3 colors, 9-12 screws, 2-3 planks)
+    - Levels 3-10: distinct ramp (3-4 colors, 12-21 screws, 3-5 planks)
+    - Levels 11-100: sawtooth wave (4-5 colors, boss every 5th level, lighter release after)
+    """
+    ramp_table: Dict[int, Tuple[int, int, int]] = {
+        1: (2, 9, 2),
+        2: (3, 12, 3),
+        3: (3, 12, 3),
+        4: (3, 15, 3),
+        5: (3, 15, 4),
+        6: (3, 18, 4),
+        7: (4, 18, 4),
+        8: (4, 18, 5),
+        9: (4, 21, 5),
+        10: (4, 21, 5),
+    }
+    if level_id in ramp_table:
+        c, s, p = ramp_table[level_id]
+        return c, s, p, False
 
-    # 组数不足以覆盖层数时补齐（保持 3 的倍数）
-    min_groups = num_layers
-    while len(color_groups) < min_groups:
-        color_groups.append(rng.choice(active_colors))
-    rng.shuffle(color_groups)
+    # Levels 11-100: sawtooth with boss on every 5th level (15, 20, ..., 100)
+    # and lighter release level immediately after (16, 21, ..., 96).
+    wave_idx = (level_id - 11) // 5  # 0..17
+    pos_in_wave = (level_id - 11) % 5  # 0=release, 1, 2, 3, 4=boss
+    is_boss = (level_id % 5 == 0)
 
-    # 先把组分配到层：层的颜色序列决定该层螺丝颜色（同层内随机）
-    layer_groups: dict = {layer: [] for layer in range(1, num_layers + 1)}
-    per_layer = (len(color_groups) + num_layers - 1) // num_layers
-    gi = 0
-    for layer in range(1, num_layers + 1):
-        if layer == num_layers:
-            take = len(color_groups) - gi
-        else:
-            take = min(per_layer, len(color_groups) - gi)
-        if take <= 0:
-            take = 0
-        layer_groups[layer] = color_groups[gi:gi + take]
-        gi += take
+    num_colors = 4 if level_id < 25 else 5
 
-    planks = []
-    screws = []
-    plank_index_by_layer = {}  # layer -> 木板在 planks 数组中的下标
+    # Base groups (each group = 3 screws) rises gently from 7 (21 screws) to 13 (39 screws).
+    base_groups = min(7 + wave_idx // 3, 13)
+    if is_boss:
+        groups = min(base_groups + 2, 15)  # up to 45 screws on boss levels
+    elif pos_in_wave == 0:
+        groups = max(6, base_groups - 1)   # release level
+    else:
+        groups = min(base_groups + (pos_in_wave // 2), 14)
 
-    # 层号越大越靠上（视觉与物理都更晚解锁）
-    for layer in range(1, num_layers + 1):
-        cx = rng.randint(*AREA_CX_RANGE)
-        cy = rng.randint(*AREA_CY_RANGE)
-        rot = rng.choice([-30, -15, 0, 15, 30, -20, 20])
-        plank_index_by_layer[layer] = len(planks)
+    # Ensure at least one group per active color.
+    groups = max(groups, num_colors)
+    total_screws = groups * BOX_CAPACITY
+
+    if is_boss:
+        num_planks = min(5 + (1 if level_id >= 45 else 0), 6)
+    elif pos_in_wave == 0:
+        num_planks = 4
+    else:
+        num_planks = 4 if level_id < 30 else 5
+
+    return num_colors, total_screws, num_planks, is_boss
+
+
+def _build_planks(num_planks: int, rng: random.Random) -> List[dict]:
+    """Create staggered overlapping planks across layers 1..MAX_LAYERS."""
+    planks: List[dict] = []
+    # Keep planks close enough around the playfield center so higher layers
+    # genuinely occlude lower-layer screws.
+    base_cx = rng.randint(340, 380)
+    base_cy = rng.randint(570, 640)
+    rot_choices = [-30, -20, -15, 0, 15, 20, 30]
+
+    for i in range(num_planks):
+        layer = min(1 + (i * MAX_LAYERS) // max(1, num_planks), MAX_LAYERS)
+        # Ensure strictly ascending layers when num_planks <= MAX_LAYERS.
+        if num_planks <= MAX_LAYERS:
+            layer = i + 1
+        cx = max(AREA_CX_RANGE[0], min(AREA_CX_RANGE[1], base_cx + rng.randint(-45, 45)))
+        cy = max(AREA_CY_RANGE[0], min(AREA_CY_RANGE[1], base_cy + rng.randint(-45, 45)))
+        rot = rng.choice(rot_choices)
         planks.append({
             "type": "rect_medium",
             "x": cx,
@@ -87,95 +121,115 @@ def generate_level(level_id: int, rng: random.Random) -> dict:
             "layer": layer,
             "color": PLANK_PALETTE[(layer - 1) % len(PLANK_PALETTE)],
         })
+    return planks
 
-        groups = layer_groups[layer]
-        layer_colors = []
-        for c in groups:
-            layer_colors.extend([c] * BOX_CAPACITY)
-        # 只在同一层内打乱，跨层顺序保持锁定
-        rng.shuffle(layer_colors)
 
-        n = len(layer_colors)
-        for i, color in enumerate(layer_colors):
+def _distribute_screws_to_planks(
+    num_planks: int,
+    total_screws: int,
+    active_colors: List[str],
+    rng: random.Random,
+) -> List[List[str]]:
+    """Assign colors to planks so each color total is a multiple of 3 and planks are mixed."""
+    total_groups = total_screws // BOX_CAPACITY
+    # Guarantee every active color has at least 1 group of 3.
+    color_pool: List[str] = []
+    for c in active_colors:
+        color_pool.extend([c] * BOX_CAPACITY)
+    for _ in range(total_groups - len(active_colors)):
+        c = rng.choice(active_colors)
+        color_pool.extend([c] * BOX_CAPACITY)
+
+    rng.shuffle(color_pool)
+
+    # Distribute screws across planks (every plank gets at least 3 screws when possible).
+    plank_sizes = [total_screws // num_planks] * num_planks
+    for i in range(total_screws % num_planks):
+        plank_sizes[i] += 1
+    rng.shuffle(plank_sizes)
+
+    plank_colors: List[List[str]] = []
+    cursor = 0
+    for sz in plank_sizes:
+        chunk = color_pool[cursor:cursor + sz]
+        cursor += sz
+        plank_colors.append(chunk)
+
+    # Ensure every plank with >= 2 screws has mixed colors (not monochromatic).
+    for p_idx, chunk in enumerate(plank_colors):
+        if len(chunk) >= 2 and len(set(chunk)) == 1:
+            for other_idx in range(num_planks):
+                if other_idx == p_idx:
+                    continue
+                other_chunk = plank_colors[other_idx]
+                for j, oc in enumerate(other_chunk):
+                    if oc != chunk[0]:
+                        chunk[0], other_chunk[j] = other_chunk[j], chunk[0]
+                        break
+                if len(set(chunk)) > 1:
+                    break
+
+    return plank_colors
+
+
+def _place_screws(planks: List[dict], plank_colors: List[List[str]], rng: random.Random) -> List[dict]:
+    """Place screws in each plank's local frame (|dx|<=90, |dy|<=20) and rotate to world."""
+    screws: List[dict] = []
+    for p_idx, plank in enumerate(planks):
+        colors = plank_colors[p_idx]
+        n = len(colors)
+        cx = plank["x"]
+        cy = plank["y"]
+        rot = plank["rot"]
+        rad = math.radians(rot)
+        cos_r = math.cos(rad)
+        sin_r = math.sin(rad)
+
+        for i, color in enumerate(colors):
             if n == 1:
                 dx, dy = 0, 0
             else:
-                # 在木板内部均匀横向铺开，叠加轻微抖动
                 t = i / (n - 1)
                 dx = int((t - 0.5) * 2 * SCREW_DX) + rng.randint(-6, 6)
                 dy = rng.randint(-SCREW_DY, SCREW_DY)
             dx = max(-SCREW_DX, min(SCREW_DX, dx))
-            # 关键：木板会旋转，螺丝坐标必须按同一 rot 做旋转变换，
-            # 否则旋转后螺丝落在木板碰撞体外 -> point query 打不到 -> 钉不住。
-            rad = math.radians(rot)
-            rx = dx * math.cos(rad) - dy * math.sin(rad)
-            ry = dx * math.sin(rad) + dy * math.cos(rad)
+            dy = max(-SCREW_DY, min(SCREW_DY, dy))
+
+            rx = dx * cos_r - dy * sin_r
+            ry = dx * sin_r + dy * cos_r
             screws.append({
                 "x": round(cx + rx, 2),
                 "y": round(cy + ry, 2),
                 "color": color,
-                "layer": layer,  # 生成器辅助字段，输出前剔除
-                "plank_index": plank_index_by_layer[layer],  # 显式绑定木板
+                "plank_index": p_idx,
             })
-
-    # 按可解锁顺序（顶层 layer 最大 -> 底层）扫描，每凑齐 3 颗同色出一个箱子
-    unlocked_order = sorted(screws, key=lambda s: (-s["layer"], s["x"]))
-    box_sequence = []
-    color_counter = {c: 0 for c in active_colors}
-    for s in unlocked_order:
-        c = s["color"]
-        color_counter[c] += 1
-        if color_counter[c] == BOX_CAPACITY:
-            box_sequence.append(c)
-            color_counter[c] = 0
-
-    clean_screws = [
-        {
-            "x": s["x"],
-            "y": s["y"],
-            "color": s["color"],
-            "plank_index": s["plank_index"],
-        }
-        for s in screws
-    ]
-
-    # 按关卡进度注入 3 种递进障碍（1-9 无；10-19 冰冻；20-34 +锁定；35+ +炸弹）
-    _inject_obstacles(level_id, planks, clean_screws, rng)
-
-    return {
-        "level_id": level_id,
-        "box_sequence": box_sequence,
-        "planks": planks,
-        "screws": clean_screws,
-    }
+    return screws
 
 
 def _inject_obstacles(
     level_id: int,
-    planks: list,
-    screws: list,
+    planks: List[dict],
+    screws: List[dict],
+    is_boss: bool,
     rng: random.Random,
 ) -> None:
+    """Inject frozen (>=10), locked plank (>=20), and bomb (>=35) obstacles safely."""
     if level_id < 10 or not planks or not screws:
         return
 
-    screws_by_plank: dict = {i: [] for i in range(len(planks))}
+    screws_by_plank: Dict[int, List[int]] = {i: [] for i in range(len(planks))}
     for idx, s in enumerate(screws):
         screws_by_plank[s["plank_index"]].append(idx)
 
-    # 1. FROZEN 螺丝（level >= 10）：每关 1~2 颗，所在木板需至少 3 颗螺丝以保证 2 颗邻居可解冻
-    frozen_target = 1 if level_id < 15 else 2
+    # 1. Frozen screws (level >= 10): plank must have >= 3 screws so >= 2 can thaw it.
+    frozen_target = 1 if level_id < 15 else (2 if not is_boss else 3)
     frozen_count = 0
-    candidate_planks = [
-        p_idx for p_idx, s_indices in screws_by_plank.items() if len(s_indices) >= 3
-    ]
+    candidate_planks = [p for p, s_list in screws_by_plank.items() if len(s_list) >= 3]
     rng.shuffle(candidate_planks)
     for p_idx in candidate_planks:
         if frozen_count >= frozen_target:
             break
-        s_indices = screws_by_plank[p_idx]
-        # 同一木板上最多冰冻 len - 2 颗，确保至少留 2 颗可拧螺丝
-        non_frozen = [i for i in s_indices if not screws[i].get("frozen")]
+        non_frozen = [i for i in screws_by_plank[p_idx] if not screws[i].get("frozen")]
         if len(non_frozen) < 3:
             continue
         pick = rng.choice(non_frozen)
@@ -183,10 +237,9 @@ def _inject_obstacles(
         screws[pick]["thaw_neighbors"] = 2
         frozen_count += 1
 
-    # 2. LOCKED 木板（level >= 20）：每关 1 块，钥匙螺丝位于其他高层未锁定木板且非冰冻
-    locked_plank_indices = set()
+    # 2. Locked plank (level >= 20): lock a lower/mid plank, key on a higher/other unlocked plank.
+    locked_planks = set()
     if level_id >= 20 and len(planks) >= 2:
-        # 优先锁定非顶层木板，钥匙放在更高层木板上，避免互锁
         sorted_p = sorted(range(len(planks)), key=lambda i: planks[i]["layer"])
         lock_candidates = [i for i in sorted_p[:-1] if len(screws_by_plank[i]) > 0]
         if lock_candidates:
@@ -202,67 +255,193 @@ def _inject_obstacles(
                 key_idx = rng.choice(key_candidates)
                 planks[locked_p]["locked"] = True
                 planks[locked_p]["key_screw_index"] = key_idx
-                locked_plank_indices.add(locked_p)
+                locked_planks.add(locked_p)
 
-    # 3. BOMB 螺丝（level >= 35）：每关 1~2 颗，放在顶层未锁定木板的非冰冻螺丝上
+    # 3. Bomb screws (level >= 35): place on top-layer unlocked non-frozen screw, fuse >= 3.
     if level_id >= 35:
-        bomb_target = 1 if level_id < 60 else 2
+        bomb_target = 1 if (level_id < 60 and not is_boss) else 2
         max_layer = max(p["layer"] for p in planks)
         bomb_candidates = [
             idx for idx, s in enumerate(screws)
             if planks[s["plank_index"]]["layer"] == max_layer
-            and s["plank_index"] not in locked_plank_indices
+            and s["plank_index"] not in locked_planks
             and not s.get("frozen")
         ]
-        # 若顶层候选不足，放宽到所有未锁定且非冰冻螺丝
         if not bomb_candidates:
             bomb_candidates = [
                 idx for idx, s in enumerate(screws)
-                if s["plank_index"] not in locked_plank_indices
+                if s["plank_index"] not in locked_planks
                 and not s.get("frozen")
             ]
         rng.shuffle(bomb_candidates)
         for pick in bomb_candidates[:bomb_target]:
             screws[pick]["bomb"] = True
-            screws[pick]["fuse"] = rng.randint(5, 8)
+            screws[pick]["fuse"] = rng.randint(5, 8) if not is_boss else rng.randint(4, 7)
 
 
-def main() -> None:
+def _build_anti_greedy_box_sequence(
+    planks: List[dict],
+    screws: List[dict],
+    rng: random.Random,
+) -> List[str]:
+    """Construct a shuffled box_sequence that pushes top-layer abundant colors back 1-2 slots."""
+    total_counts = Counter(s["color"] for s in screws)
+    boxes: List[str] = []
+    for c, cnt in total_counts.items():
+        boxes.extend([c] * (cnt // BOX_CAPACITY))
+
+    max_layer = max(p["layer"] for p in planks)
+    top_counts = Counter(
+        s["color"] for s in screws if planks[s["plank_index"]]["layer"] == max_layer
+    )
+    buried_counts = Counter(
+        s["color"]
+        for s in screws
+        if planks[s["plank_index"]]["layer"] < max_layer
+        or planks[s["plank_index"]].get("locked", False)
+    )
+
+    rng.shuffle(boxes)
+
+    # Identify the most abundant color on the top layer and push its earliest box back 1-2 positions.
+    if top_counts:
+        top_abundant_color = top_counts.most_common(1)[0][0]
+        if top_abundant_color in boxes[:2] and len(boxes) >= 3:
+            idx = boxes.index(top_abundant_color)
+            shift = rng.randint(1, 2)
+            new_idx = min(len(boxes) - 1, idx + shift)
+            boxes.insert(new_idx, boxes.pop(idx))
+
+    # Pull a color that has buried/locked screws into the first 2 active boxes.
+    if buried_counts and len(boxes) >= 2:
+        buried_colors = [c for c, _ in buried_counts.most_common()]
+        target = buried_colors[0]
+        if target not in boxes[:2] and target in boxes:
+            idx = boxes.index(target)
+            boxes.insert(rng.randint(0, 1), boxes.pop(idx))
+
+    return boxes
+
+
+def _generate_candidate(level_id: int, rng: random.Random) -> dict:
+    """Build a single candidate level dict with exact Godot JSON schema."""
+    num_colors, total_screws, num_planks, is_boss = _level_spec(level_id)
+    active_colors = COLORS[:num_colors]
+
+    planks = _build_planks(num_planks, rng)
+    plank_colors = _distribute_screws_to_planks(num_planks, total_screws, active_colors, rng)
+    screws = _place_screws(planks, plank_colors, rng)
+    _inject_obstacles(level_id, planks, screws, is_boss, rng)
+    box_sequence = _build_anti_greedy_box_sequence(planks, screws, rng)
+
+    return {
+        "level_id": level_id,
+        "box_sequence": box_sequence,
+        "planks": planks,
+        "screws": screws,
+    }
+
+
+def generate_validated_level(
+    level_id: int,
+    rng: random.Random,
+    max_candidates: int = MAX_CANDIDATES_PER_LEVEL,
+) -> Tuple[dict, ValidationReport, bool]:
+    """Try up to K candidates; return first passing both solvability and anti-greedy filters.
+
+    Returns (level_dict, report, used_fallback).
+    """
+    best_solvable: Optional[Tuple[dict, ValidationReport]] = None
+
+    for attempt in range(max_candidates):
+        cand = _generate_candidate(level_id, rng)
+        # Try a few box_sequence shuffles on the same geometry before regenerating geometry.
+        for shuffle_try in range(3):
+            if shuffle_try > 0:
+                cand = {
+                    "level_id": cand["level_id"],
+                    "box_sequence": _build_anti_greedy_box_sequence(
+                        cand["planks"], cand["screws"], rng
+                    ),
+                    "planks": cand["planks"],
+                    "screws": cand["screws"],
+                }
+            rep = validate_level(cand, max_states=150_000, time_limit=1.0, greedy_trials=16)
+            if rep.passed:
+                return cand, rep, False
+            if rep.solvable:
+                if best_solvable is None or rep.sol_peak_temp > best_solvable[1].sol_peak_temp:
+                    best_solvable = (cand, rep)
+
+    if best_solvable is not None:
+        return best_solvable[0], best_solvable[1], True
+
+    # Ultra-safe deterministic fallback: unlock-order box_sequence on a fresh layout.
+    fallback = _generate_candidate(level_id, rng)
+    planks = fallback["planks"]
+    screws = fallback["screws"]
+    unlocked_order = sorted(
+        screws,
+        key=lambda s: (-planks[s["plank_index"]]["layer"], s["x"]),
+    )
+    box_seq: List[str] = []
+    counts: Dict[str, int] = {}
+    for s in unlocked_order:
+        c = s["color"]
+        counts[c] = counts.get(c, 0) + 1
+        if counts[c] == BOX_CAPACITY:
+            box_seq.append(c)
+            counts[c] = 0
+    fallback["box_sequence"] = box_seq
+    rep = validate_level(fallback, max_states=200_000, time_limit=2.0, greedy_trials=16)
+    return fallback, rep, True
+
+
+def main() -> int:
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "games", "screw_puzzle", "levels",
+        "games",
+        "screw_puzzle",
+        "levels",
     )
     os.makedirs(out_dir, exist_ok=True)
-    rng = random.Random(20261212)  # 固定种子，关卡可复现
+    rng = random.Random(MASTER_SEED)
+
+    header = (
+        f"{'Lvl':>4} | {'Screws':>6} | {'Planks':>6} | {'Colors':>6} | "
+        f"{'SolPeak':>7} | {'GWin%':>6} | {'GPeak':>5} | {'Status':<12}"
+    )
+    print(header)
+    print("-" * len(header))
+
+    fallback_levels: List[int] = []
 
     for level_id in range(1, LEVEL_COUNT + 1):
-        data = generate_level(level_id, rng)
-        # 自检 1：每种颜色数量必须是 3 的倍数；箱子数 == 螺丝数/3
-        counts = {}
-        for s in data["screws"]:
-            counts[s["color"]] = counts.get(s["color"], 0) + 1
-        assert all(v % BOX_CAPACITY == 0 for v in counts.values()), (level_id, counts)
-        assert len(data["box_sequence"]) == len(data["screws"]) // BOX_CAPACITY, level_id
+        level_data, rep, used_fallback = generate_validated_level(level_id, rng)
+        if used_fallback:
+            fallback_levels.append(level_id)
 
-        # 自检 2：障碍物字段合法性
-        num_screws = len(data["screws"])
-        for p_idx, p in enumerate(data["planks"]):
-            if p.get("locked"):
-                key_idx = p.get("key_screw_index", -1)
-                assert isinstance(key_idx, int) and 0 <= key_idx < num_screws, (level_id, p_idx, key_idx)
-                assert data["screws"][key_idx]["plank_index"] != p_idx, (level_id, p_idx, key_idx)
-        for s_idx, s in enumerate(data["screws"]):
-            if s.get("frozen"):
-                assert int(s.get("thaw_neighbors", 0)) >= 1, (level_id, s_idx, s)
-            if s.get("bomb"):
-                assert int(s.get("fuse", 0)) >= 3, (level_id, s_idx, s)
-
-        path = os.path.join(out_dir, "level_%03d.json" % level_id)
+        path = os.path.join(out_dir, f"level_{level_id:03d}.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+            json.dump(level_data, f, ensure_ascii=False, indent=2)
 
-    print("成功生成 %d 个防死局关卡 JSON -> %s" % (LEVEL_COUNT, out_dir))
+        num_screws = len(level_data["screws"])
+        num_planks = len(level_data["planks"])
+        num_colors = len({s["color"] for s in level_data["screws"]})
+        status = "FALLBACK" if used_fallback else "PASS"
+
+        print(
+            f"{level_id:>4} | {num_screws:>6} | {num_planks:>6} | {num_colors:>6} | "
+            f"{rep.sol_peak_temp:>7} | {rep.greedy_win_rate * 100:>5.1f}% | "
+            f"{rep.greedy_avg_peak:>5.2f} | {status:<12}"
+        )
+
+    print("-" * len(header))
+    if fallback_levels:
+        print(f"WARNING: {len(fallback_levels)} level(s) used solvable fallback: {fallback_levels}")
+    print(f"Generated {LEVEL_COUNT} validated levels -> {out_dir}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
