@@ -16,6 +16,12 @@ const BOX_CAPACITY: int = 3
 const DEFAULT_TEMP_SLOTS: int = 5
 const MAX_TEMP_SLOTS: int = 6
 
+const COIN_PER_LEVEL: int = 10
+const COIN_PER_BOX: int = 2
+const MAX_LIVES: int = 5
+const COST_EXTRA_BOX: int = 30
+const COST_HAMMER: int = 20
+
 const PLANK_PALETTE: Array[Color] = [
 	Color("#E6A23C"),
 	Color("#67C23A"),

@@ -1,22 +1,26 @@
 extends Node2D
 class_name ScrewJamManager
-## Screw Jam 核心调度器：顶部工具箱队列 + 底部临时孔位 + 自动归集 + 障碍物联动 + 胜负与广告钩子。
+## Screw Jam 核心调度器：顶部工具箱队列 + 底部临时孔位 + 自动归集 + 障碍物联动 + 道具与广告钩子。
 
 signal level_completed
 signal level_failed(reason: String)
 signal toolbox_updated
 signal temp_slots_updated
+signal hammer_mode_changed(active: bool)
 
 var active_toolboxes: Array[Dictionary] = []
 var upcoming_box_colors: Array[String] = []
 var temp_slots: Array[Node2D] = []
 var temp_slot_screws: Array = []
 
+var max_active_boxes: int = 2
 var max_unlocked_slots: int = 5
 var total_screws_in_level: int = 0
 var packed_screws_count: int = 0
+var boxes_packed_count: int = 0
 var removal_count: int = 0
 var is_game_over: bool = false
+var hammer_mode: bool = false
 
 var _level_token: int = 0
 var _flying_to_box_count: int = 0
@@ -26,6 +30,8 @@ var _cleared_color_credit: Dictionary = {}
 @export var temp_slots_container_path: NodePath
 @export var toolbox_a_path: NodePath
 @export var toolbox_b_path: NodePath
+@export var toolbox_c_path: NodePath
+@export var toolbox_d_path: NodePath
 
 var toolbox_nodes: Array[CanvasItem] = []
 
@@ -42,6 +48,10 @@ func _init_slots() -> void:
 		toolbox_a_path = NodePath("/root/MainGame/UILayer/HUD/TopBar/BoxA")
 	if toolbox_b_path.is_empty():
 		toolbox_b_path = NodePath("/root/MainGame/UILayer/HUD/TopBar/BoxB")
+	if toolbox_c_path.is_empty():
+		toolbox_c_path = NodePath("/root/MainGame/UILayer/HUD/TopBar/BoxC")
+	if toolbox_d_path.is_empty():
+		toolbox_d_path = NodePath("/root/MainGame/UILayer/HUD/TopBar/BoxD")
 
 	var container := get_node_or_null(temp_slots_container_path)
 	if container:
@@ -50,7 +60,7 @@ func _init_slots() -> void:
 				temp_slots.append(child)
 				temp_slot_screws.append(null)
 	toolbox_nodes.clear()
-	for path in [toolbox_a_path, toolbox_b_path]:
+	for path in [toolbox_a_path, toolbox_b_path, toolbox_c_path, toolbox_d_path]:
 		var node := get_node_or_null(path)
 		if node is CanvasItem:
 			toolbox_nodes.append(node)
@@ -64,12 +74,16 @@ func setup_level(box_color_sequence: Array[String], total_screws: int) -> void:
 	_is_auto_collecting = false
 	_cleared_color_credit.clear()
 	is_game_over = false
+	hammer_mode = false
+	hammer_mode_changed.emit(false)
 	total_screws_in_level = total_screws
 	packed_screws_count = 0
+	boxes_packed_count = 0
 	removal_count = 0
+	max_active_boxes = 2
 	upcoming_box_colors = box_color_sequence.duplicate()
 	active_toolboxes.clear()
-	for _i in range(2):
+	for _i in range(max_active_boxes):
 		active_toolboxes.append(_make_box("none"))
 	_fill_empty_boxes()
 	temp_slot_screws.clear()
@@ -116,6 +130,7 @@ func _fill_empty_boxes() -> void:
 			_apply_color_credit_to_box(new_box)
 			active_toolboxes[i] = new_box
 			if int(new_box["count"]) >= int(new_box["capacity"]):
+				boxes_packed_count += 1
 				active_toolboxes[i] = _make_box("none")
 			else:
 				break
@@ -130,9 +145,93 @@ func _get_toolbox_center(box_idx: int) -> Vector2:
 			return node.global_position
 	return Vector2(360, 120)
 
+## 解锁额外工具箱槽位（最多 4 个）。source 为 "ad" 或 "coins"；广告调用由调用方处理。
+func unlock_extra_box(source: String) -> bool:
+	if max_active_boxes >= 4 or active_toolboxes.size() >= 4:
+		return false
+	if source == "coins":
+		if not SaveManager.spend_coins(GameConfig.COST_EXTRA_BOX):
+			return false
+	max_active_boxes = mini(4, max_active_boxes + 1)
+	active_toolboxes.append(_make_box("none"))
+	_fill_empty_boxes()
+	if is_game_over:
+		is_game_over = false
+	toolbox_updated.emit()
+	_auto_collect_from_temp_slots()
+	return true
+
+## 激活锤子模式：下一次点击木板直接砸碎该木板并打包其上所有螺丝。
+func activate_hammer(source: String) -> bool:
+	if is_game_over or hammer_mode:
+		return false
+	if source == "coins":
+		if not SaveManager.spend_coins(GameConfig.COST_HAMMER):
+			return false
+	hammer_mode = true
+	hammer_mode_changed.emit(true)
+	return true
+
+## 锤子模式下点击木板：销毁木板并结算其绑定的全部螺丝。
+func on_plank_tapped(plank: Plank) -> void:
+	if not hammer_mode or is_game_over:
+		return
+	if plank == null or not is_instance_valid(plank):
+		return
+	hammer_mode = false
+	hammer_mode_changed.emit(false)
+
+	var plank_path := plank.get_path()
+	var bound_screws: Array[Screw] = []
+	var tree := get_tree()
+	if tree != null:
+		for node in tree.get_nodes_in_group("screws"):
+			if node is Screw and is_instance_valid(node) and node.is_pinned:
+				var is_bound := false
+				for joint in node.active_joints:
+					if is_instance_valid(joint):
+						if joint.node_b == plank_path or joint.get_node_or_null(joint.node_b) == plank:
+							is_bound = true
+							break
+				if is_bound:
+					bound_screws.append(node)
+
+	for s in bound_screws:
+		if not is_instance_valid(s):
+			continue
+		s.is_pinned = false
+		s.clear_joints()
+		removal_count += 1
+		var color: String = s.screw_color
+		packed_screws_count += 1
+		var matched_box_idx := _find_matching_toolbox(color)
+		if matched_box_idx != -1:
+			var box: Dictionary = active_toolboxes[matched_box_idx]
+			box["count"] = int(box["count"]) + 1
+			box["reserved"] = int(box["reserved"]) + 1
+			if int(box["count"]) >= int(box["capacity"]) and not bool(box["replacing"]):
+				boxes_packed_count += 1
+				_swap_box_data(matched_box_idx)
+		else:
+			_cleared_color_credit[color] = int(_cleared_color_credit.get(color, 0)) + 1
+		s.queue_free()
+
+	plank.queue_free()
+	AudioManager.play("box_full")
+	toolbox_updated.emit()
+	temp_slots_updated.emit()
+
+	if packed_screws_count >= total_screws_in_level and total_screws_in_level > 0:
+		is_game_over = true
+		level_completed.emit()
+		return
+
+	if _flying_to_box_count == 0 and not _is_auto_collecting:
+		_auto_collect_from_temp_slots()
+
 ## 玩家点击螺丝
 func on_screw_clicked(screw: Screw) -> void:
-	if is_game_over or not screw.is_pinned or screw.in_temp_slot:
+	if is_game_over or hammer_mode or not screw.is_pinned or screw.in_temp_slot:
 		return
 
 	if screw.is_blocked_by_upper_plank():
@@ -246,12 +345,15 @@ func _move_screw_to_toolbox(screw: Screw, box_idx: int) -> void:
 	toolbox_updated.emit()
 
 	if packed_screws_count >= total_screws_in_level and total_screws_in_level > 0:
+		if int(box["count"]) >= int(box["capacity"]):
+			boxes_packed_count += 1
 		is_game_over = true
 		level_completed.emit()
 		return
 
 	if int(box["count"]) >= int(box["capacity"]) and not bool(box["replacing"]):
 		box["replacing"] = true
+		boxes_packed_count += 1
 		AudioManager.play("box_full")
 		await _replace_full_toolbox(box_idx)
 		if token != _level_token:
@@ -265,10 +367,13 @@ func _move_screw_to_toolbox(screw: Screw, box_idx: int) -> void:
 
 func _replace_full_toolbox(box_idx: int) -> void:
 	var token := _level_token
-	if box_idx >= toolbox_nodes.size():
+	if box_idx < 0 or box_idx >= toolbox_nodes.size():
 		_swap_box_data(box_idx)
 		return
 	var box_node := toolbox_nodes[box_idx]
+	if not is_instance_valid(box_node):
+		_swap_box_data(box_idx)
+		return
 	if box_node is Control:
 		box_node.pivot_offset = box_node.size * 0.5
 	var tween := create_tween()
@@ -282,12 +387,15 @@ func _replace_full_toolbox(box_idx: int) -> void:
 	toolbox_updated.emit()
 
 func _swap_box_data(box_idx: int) -> void:
+	if box_idx < 0 or box_idx >= active_toolboxes.size():
+		return
 	while true:
 		if upcoming_box_colors.size() > 0:
 			var new_box := _make_box(upcoming_box_colors.pop_front())
 			_apply_color_credit_to_box(new_box)
 			active_toolboxes[box_idx] = new_box
 			if int(new_box["count"]) >= int(new_box["capacity"]):
+				boxes_packed_count += 1
 				continue
 		else:
 			active_toolboxes[box_idx] = _make_box("none")
@@ -358,6 +466,7 @@ func clear_temp_slots_via_ad() -> void:
 					box["count"] = int(box["count"]) + 1
 					box["reserved"] = int(box["reserved"]) + 1
 					if int(box["count"]) >= int(box["capacity"]) and not bool(box["replacing"]):
+						boxes_packed_count += 1
 						_swap_box_data(matched_box_idx)
 				else:
 					_cleared_color_credit[color] = int(_cleared_color_credit.get(color, 0)) + 1

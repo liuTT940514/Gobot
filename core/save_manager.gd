@@ -7,6 +7,7 @@ const SAVE_PATH := "user://save_data.json"
 var data: Dictionary = {
 	"level": 1,
 	"coins": 0,
+	"lives": 5,
 	"unlocked_skins": ["default"],
 	"best_level": 1,
 }
@@ -39,6 +40,41 @@ func set_level(value: int) -> void:
 	data["best_level"] = max(int(data.get("best_level", 1)), int(data["level"]))
 	save_game()
 
+func get_coins() -> int:
+	return int(data.get("coins", 0))
+
 func add_coins(value: int) -> void:
-	data["coins"] = int(data.get("coins", 0)) + value
+	data["coins"] = maxi(0, get_coins() + value)
 	save_game()
+
+func spend_coins(n: int) -> bool:
+	if n <= 0:
+		return true
+	var current := get_coins()
+	if current < n:
+		return false
+	data["coins"] = current - n
+	save_game()
+	return true
+
+func get_lives() -> int:
+	return int(data.get("lives", GameConfig.MAX_LIVES))
+
+func set_lives(v: int) -> void:
+	data["lives"] = clampi(v, 0, GameConfig.MAX_LIVES)
+	save_game()
+
+func spend_lives(n: int) -> bool:
+	if n <= 0:
+		return true
+	var current := get_lives()
+	if current < n:
+		return false
+	data["lives"] = current - n
+	save_game()
+	return true
+
+func add_lives(n: int) -> void:
+	if n <= 0:
+		return
+	set_lives(get_lives() + n)

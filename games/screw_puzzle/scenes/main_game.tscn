@@ -29,6 +29,8 @@ script = ExtResource("3_jam")
 temp_slots_container_path = NodePath("../TempSlotsContainer")
 toolbox_a_path = NodePath("../UILayer/HUD/TopBar/BoxA")
 toolbox_b_path = NodePath("../UILayer/HUD/TopBar/BoxB")
+toolbox_c_path = NodePath("../UILayer/HUD/TopBar/BoxC")
+toolbox_d_path = NodePath("../UILayer/HUD/TopBar/BoxD")
 
 [node name="TempSlotsContainer" type="Node2D" parent="."]
 
@@ -64,6 +66,14 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 
+[node name="CoinsLabel" type="Label" parent="UILayer/HUD"]
+offset_left = 18.0
+offset_top = 18.0
+offset_right = 240.0
+offset_bottom = 56.0
+theme_override_font_sizes/font_size = 26
+text = "COINS 0"
+
 [node name="LevelLabel" type="Label" parent="UILayer/HUD"]
 offset_left = 270.0
 offset_top = 18.0
@@ -73,43 +83,106 @@ theme_override_font_sizes/font_size = 30
 text = "LEVEL 1"
 horizontal_alignment = 1
 
+[node name="LivesLabel" type="Label" parent="UILayer/HUD"]
+offset_left = 480.0
+offset_top = 18.0
+offset_right = 702.0
+offset_bottom = 56.0
+theme_override_font_sizes/font_size = 26
+text = "LIVES 5"
+horizontal_alignment = 2
+
 [node name="TopBar" type="Node2D" parent="UILayer/HUD"]
 
 [node name="BoxA" type="Node2D" parent="UILayer/HUD/TopBar"]
-position = Vector2(70, 70)
+position = Vector2(18, 70)
 
 [node name="ColorRect" type="ColorRect" parent="UILayer/HUD/TopBar/BoxA"]
-offset_right = 250.0
-offset_bottom = 120.0
+offset_right = 160.0
+offset_bottom = 110.0
 mouse_filter = 2
 color = Color(0.87, 0.87, 0.87, 1)
 
 [node name="Label" type="Label" parent="UILayer/HUD/TopBar/BoxA"]
-offset_left = 12.0
-offset_top = 80.0
-offset_right = 240.0
-offset_bottom = 118.0
-theme_override_font_sizes/font_size = 28
+offset_left = 8.0
+offset_top = 70.0
+offset_right = 152.0
+offset_bottom = 108.0
+theme_override_font_sizes/font_size = 26
 text = "—"
 horizontal_alignment = 1
 
 [node name="BoxB" type="Node2D" parent="UILayer/HUD/TopBar"]
-position = Vector2(400, 70)
+position = Vector2(190, 70)
 
 [node name="ColorRect" type="ColorRect" parent="UILayer/HUD/TopBar/BoxB"]
-offset_right = 250.0
-offset_bottom = 120.0
+offset_right = 160.0
+offset_bottom = 110.0
 mouse_filter = 2
 color = Color(0.87, 0.87, 0.87, 1)
 
 [node name="Label" type="Label" parent="UILayer/HUD/TopBar/BoxB"]
-offset_left = 12.0
-offset_top = 80.0
-offset_right = 240.0
-offset_bottom = 118.0
-theme_override_font_sizes/font_size = 28
+offset_left = 8.0
+offset_top = 70.0
+offset_right = 152.0
+offset_bottom = 108.0
+theme_override_font_sizes/font_size = 26
 text = "—"
 horizontal_alignment = 1
+
+[node name="BoxC" type="Node2D" parent="UILayer/HUD/TopBar"]
+visible = false
+position = Vector2(362, 70)
+
+[node name="ColorRect" type="ColorRect" parent="UILayer/HUD/TopBar/BoxC"]
+offset_right = 160.0
+offset_bottom = 110.0
+mouse_filter = 2
+color = Color(0.87, 0.87, 0.87, 1)
+
+[node name="Label" type="Label" parent="UILayer/HUD/TopBar/BoxC"]
+offset_left = 8.0
+offset_top = 70.0
+offset_right = 152.0
+offset_bottom = 108.0
+theme_override_font_sizes/font_size = 26
+text = "—"
+horizontal_alignment = 1
+
+[node name="BoxD" type="Node2D" parent="UILayer/HUD/TopBar"]
+visible = false
+position = Vector2(534, 70)
+
+[node name="ColorRect" type="ColorRect" parent="UILayer/HUD/TopBar/BoxD"]
+offset_right = 160.0
+offset_bottom = 110.0
+mouse_filter = 2
+color = Color(0.87, 0.87, 0.87, 1)
+
+[node name="Label" type="Label" parent="UILayer/HUD/TopBar/BoxD"]
+offset_left = 8.0
+offset_top = 70.0
+offset_right = 152.0
+offset_bottom = 108.0
+theme_override_font_sizes/font_size = 26
+text = "—"
+horizontal_alignment = 1
+
+[node name="ExtraBox" type="Button" parent="UILayer/HUD"]
+offset_left = 18.0
+offset_top = 190.0
+offset_right = 230.0
+offset_bottom = 240.0
+theme_override_font_sizes/font_size = 22
+text = "BOX + (AD)"
+
+[node name="Hammer" type="Button" parent="UILayer/HUD"]
+offset_left = 490.0
+offset_top = 190.0
+offset_right = 702.0
+offset_bottom = 240.0
+theme_override_font_sizes/font_size = 22
+text = "HAMMER (AD)"
 
 [node name="ResultPanel" type="Panel" parent="UILayer/HUD"]
 visible = false
@@ -158,3 +231,44 @@ offset_right = 450.0
 offset_bottom = 330.0
 theme_override_font_sizes/font_size = 24
 text = "CLEAR SLOTS (AD)"
+
+[node name="RecoveryPanel" type="Panel" parent="UILayer/HUD"]
+visible = false
+offset_left = 90.0
+offset_top = 450.0
+offset_right = 630.0
+offset_bottom = 830.0
+
+[node name="Title" type="Label" parent="UILayer/HUD/RecoveryPanel"]
+offset_left = 20.0
+offset_top = 26.0
+offset_right = 520.0
+offset_bottom = 80.0
+theme_override_font_sizes/font_size = 38
+text = "NEED A HAND?"
+horizontal_alignment = 1
+
+[node name="BtnContinue" type="Button" parent="UILayer/HUD/RecoveryPanel"]
+offset_left = 90.0
+offset_top = 115.0
+offset_right = 450.0
+offset_bottom = 180.0
+theme_override_font_sizes/font_size = 26
+text = "CONTINUE (AD)"
+
+[node name="BtnRetryLife" type="Button" parent="UILayer/HUD/RecoveryPanel"]
+offset_left = 90.0
+offset_top = 200.0
+offset_right = 450.0
+offset_bottom = 265.0
+theme_override_font_sizes/font_size = 26
+text = "RETRY (1 LIFE)"
+
+[node name="BtnRefill" type="Button" parent="UILayer/HUD/RecoveryPanel"]
+visible = false
+offset_left = 90.0
+offset_top = 285.0
+offset_right = 450.0
+offset_bottom = 350.0
+theme_override_font_sizes/font_size = 26
+text = "REFILL LIVES (AD)"
