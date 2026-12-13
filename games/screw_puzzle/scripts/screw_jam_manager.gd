@@ -11,6 +11,7 @@ signal hammer_mode_changed(active: bool)
 
 var active_toolboxes: Array[Dictionary] = []
 var upcoming_box_colors: Array[String] = []
+var upcoming_box_shapes: Array[String] = []
 var temp_slots: Array[Node2D] = []
 var temp_slot_screws: Array = []
 
@@ -70,7 +71,7 @@ func _init_slots() -> void:
 	max_unlocked_slots = mini(GameConfig.DEFAULT_TEMP_SLOTS, temp_slots.size())
 	_refresh_slot_visuals()
 
-func setup_level(box_color_sequence: Array[String], total_screws: int) -> void:
+func setup_level(box_color_sequence: Array[String], total_screws: int, box_shape_sequence: Array[String] = []) -> void:
 	_level_token += 1
 	_flying_to_box_count = 0
 	_is_auto_collecting = false
@@ -85,6 +86,12 @@ func setup_level(box_color_sequence: Array[String], total_screws: int) -> void:
 	removal_count = 0
 	max_active_boxes = 2
 	upcoming_box_colors = box_color_sequence.duplicate()
+	upcoming_box_shapes.clear()
+	for i in range(upcoming_box_colors.size()):
+		if i < box_shape_sequence.size():
+			upcoming_box_shapes.append(GameConfig.normalize_shape(box_shape_sequence[i]))
+		else:
+			upcoming_box_shapes.append("circle")
 	active_toolboxes.clear()
 	for _i in range(max_active_boxes):
 		active_toolboxes.append(_make_box("none"))
@@ -98,20 +105,28 @@ func setup_level(box_color_sequence: Array[String], total_screws: int) -> void:
 	toolbox_updated.emit()
 	temp_slots_updated.emit()
 
-func _make_box(color: String) -> Dictionary:
+func _make_box(color: String, shape: String = "circle") -> Dictionary:
 	return {
 		"color": color,
+		"shape": GameConfig.normalize_shape(shape),
 		"count": 0,
 		"reserved": 0,
 		"capacity": GameConfig.BOX_CAPACITY,
 		"replacing": false
 	}
 
+func _pop_next_box() -> Dictionary:
+	var next_color: String = upcoming_box_colors.pop_front()
+	var next_shape: String = upcoming_box_shapes.pop_front() if upcoming_box_shapes.size() > 0 else "circle"
+	return _make_box(next_color, next_shape)
+
 func _apply_color_credit_to_box(box: Dictionary) -> void:
 	var color: String = str(box["color"])
 	if color == "none":
 		return
-	var available_credit := int(_cleared_color_credit.get(color, 0))
+	var shape: String = GameConfig.normalize_shape(box.get("shape", "circle"))
+	var credit_key := GameConfig.color_shape_key(color, shape)
+	var available_credit := int(_cleared_color_credit.get(credit_key, 0))
 	if available_credit <= 0:
 		return
 	var capacity := int(box["capacity"])
@@ -123,14 +138,14 @@ func _apply_color_credit_to_box(box: Dictionary) -> void:
 		box["reserved"] = int(box["reserved"]) + applied
 		var remaining := available_credit - applied
 		if remaining > 0:
-			_cleared_color_credit[color] = remaining
+			_cleared_color_credit[credit_key] = remaining
 		else:
-			_cleared_color_credit.erase(color)
+			_cleared_color_credit.erase(credit_key)
 
 func _fill_empty_boxes() -> void:
 	for i in range(active_toolboxes.size()):
 		while active_toolboxes[i]["color"] == "none" and upcoming_box_colors.size() > 0:
-			var new_box := _make_box(upcoming_box_colors.pop_front())
+			var new_box := _pop_next_box()
 			_apply_color_credit_to_box(new_box)
 			active_toolboxes[i] = new_box
 			if int(new_box["count"]) >= int(new_box["capacity"]):
@@ -224,8 +239,9 @@ func on_plank_tapped(plank: Plank) -> void:
 		if _on_screw_removed_obstacles(s):
 			bomb_exploded = true
 		var color: String = s.screw_color
+		var shape: String = GameConfig.normalize_shape(s.shape)
 		packed_screws_count += 1
-		var matched_box_idx := _find_matching_toolbox(color)
+		var matched_box_idx := _find_matching_toolbox(color, shape)
 		if matched_box_idx != -1:
 			var box: Dictionary = active_toolboxes[matched_box_idx]
 			box["count"] = int(box["count"]) + 1
@@ -234,7 +250,8 @@ func on_plank_tapped(plank: Plank) -> void:
 				boxes_packed_count += 1
 				_swap_box_data(matched_box_idx)
 		else:
-			_cleared_color_credit[color] = int(_cleared_color_credit.get(color, 0)) + 1
+			var credit_key := GameConfig.color_shape_key(color, shape)
+			_cleared_color_credit[credit_key] = int(_cleared_color_credit.get(credit_key, 0)) + 1
 		s.queue_free()
 
 	plank.queue_free()
@@ -292,7 +309,7 @@ func on_screw_clicked(screw: Screw) -> void:
 
 	# 先判断第一颗是否有地方放，再解绑螺丝。
 	# 若暂存孔已满且正在飞行/自动归集，先等待结算，避免解绑后悬空。
-	var target_box_idx := _find_matching_toolbox(screw.screw_color)
+	var target_box_idx := _find_matching_toolbox(screw.screw_color, screw.shape)
 	var free_slot_idx := _find_free_temp_slot()
 	if target_box_idx == -1 and free_slot_idx == -1:
 		if _flying_to_box_count > 0 or _is_auto_collecting:
@@ -304,7 +321,7 @@ func on_screw_clicked(screw: Screw) -> void:
 			if screw.is_shutter and not screw.is_shutter_open(removal_count):
 				return
 			partner = screw.rope_partner if screw.has_active_rope() else null
-			target_box_idx = _find_matching_toolbox(screw.screw_color)
+			target_box_idx = _find_matching_toolbox(screw.screw_color, screw.shape)
 			free_slot_idx = _find_free_temp_slot()
 		if target_box_idx == -1 and free_slot_idx == -1:
 			_fail_game("temp_slots_full")
@@ -351,7 +368,7 @@ func on_screw_clicked(screw: Screw) -> void:
 
 ## 将一颗已解绑的螺丝送入匹配工具箱或临时孔位；无处可放时释放该螺丝并返回 false。
 func _route_removed_screw(screw: Screw, token: int) -> bool:
-	var box_idx := _find_matching_toolbox(screw.screw_color)
+	var box_idx := _find_matching_toolbox(screw.screw_color, screw.shape)
 	if box_idx != -1:
 		await _move_screw_to_toolbox(screw, box_idx)
 		return true
@@ -361,7 +378,7 @@ func _route_removed_screw(screw: Screw, token: int) -> bool:
 		await _wait_until_slots_settle()
 		if token != _level_token:
 			return true
-		box_idx = _find_matching_toolbox(screw.screw_color)
+		box_idx = _find_matching_toolbox(screw.screw_color, screw.shape)
 		if box_idx != -1:
 			await _move_screw_to_toolbox(screw, box_idx)
 			return true
@@ -442,14 +459,16 @@ func _on_screw_removed_obstacles(removed_screw: Screw) -> bool:
 				bomb_exploded = true
 	return bomb_exploded
 
-## 同色多箱时优先选择 reserved 最高的箱子（与 validate_levels.py 一致，更快弹出下一箱）。
-func _find_matching_toolbox(color: String) -> int:
+## 同色同形多箱时优先选择 reserved 最高的箱子（与 validate_levels.py 一致，更快弹出下一箱）。
+func _find_matching_toolbox(color: String, shape: String = "circle") -> int:
+	var norm_shape := GameConfig.normalize_shape(shape)
 	var best_idx := -1
 	var best_reserved := -1
 	for i in range(active_toolboxes.size()):
 		var box: Dictionary = active_toolboxes[i]
 		var reserved := int(box["reserved"])
-		if box["color"] == color and not bool(box["replacing"]) and reserved < int(box["capacity"]):
+		var box_shape := GameConfig.normalize_shape(box.get("shape", "circle"))
+		if box["color"] == color and box_shape == norm_shape and not bool(box["replacing"]) and reserved < int(box["capacity"]):
 			if reserved > best_reserved:
 				best_reserved = reserved
 				best_idx = i
@@ -505,7 +524,7 @@ func _move_screw_to_toolbox(screw: Screw, box_idx: int) -> void:
 		await _replace_full_toolbox(box_idx)
 		if token != _level_token:
 			return
-		# 换箱后新颜色可能吃掉临时孔位里的螺丝
+		# 换箱后新颜色+形状可能吃掉临时孔位里的螺丝
 		await _auto_collect_from_temp_slots()
 		if token != _level_token:
 			return
@@ -538,7 +557,7 @@ func _swap_box_data(box_idx: int) -> void:
 		return
 	while true:
 		if upcoming_box_colors.size() > 0:
-			var new_box := _make_box(upcoming_box_colors.pop_front())
+			var new_box := _pop_next_box()
 			_apply_color_credit_to_box(new_box)
 			active_toolboxes[box_idx] = new_box
 			if int(new_box["count"]) >= int(new_box["capacity"]):
@@ -563,7 +582,7 @@ func _auto_collect_from_temp_slots() -> void:
 			var s = temp_slot_screws[i]
 			if s == null or not is_instance_valid(s):
 				continue
-			var box_idx := _find_matching_toolbox(s.screw_color)
+			var box_idx := _find_matching_toolbox(s.screw_color, s.shape)
 			if box_idx == -1:
 				continue
 			temp_slot_screws[i] = null
@@ -589,16 +608,18 @@ func _check_fail_condition() -> void:
 	if _find_free_temp_slot() == -1 and not _has_any_matchable_screw():
 		_fail_game("temp_slots_full")
 
-## 场上是否还有任一种颜色能被当前激活箱子接收（用于保底失败判定）。
+## 场上是否还有任一颗螺丝能被当前激活箱子接收（颜色与形状均须匹配，用于保底失败判定）。
 func _has_any_matchable_screw() -> bool:
 	var tree := get_tree()
 	if tree == null:
 		return true
 	for node in tree.get_nodes_in_group("screws"):
 		if node is Screw and node.is_pinned and not node.in_temp_slot:
+			var screw_shape := GameConfig.normalize_shape(node.shape)
 			for box in active_toolboxes:
 				var d: Dictionary = box
-				if d.get("color") == node.screw_color and int(d.get("count", 0)) < int(d.get("capacity", 3)):
+				var box_shape := GameConfig.normalize_shape(d.get("shape", "circle"))
+				if d.get("color") == node.screw_color and box_shape == screw_shape and int(d.get("count", 0)) < int(d.get("capacity", 3)):
 					return true
 	return false
 
@@ -626,8 +647,9 @@ func clear_temp_slots_via_ad(on_success: Callable = Callable()) -> void:
 			var s = temp_slot_screws[i]
 			if s != null and is_instance_valid(s):
 				var color: String = s.screw_color
+				var shape: String = GameConfig.normalize_shape(s.shape)
 				packed_screws_count += 1
-				var matched_box_idx := _find_matching_toolbox(color)
+				var matched_box_idx := _find_matching_toolbox(color, shape)
 				if matched_box_idx != -1:
 					var box: Dictionary = active_toolboxes[matched_box_idx]
 					box["count"] = int(box["count"]) + 1
@@ -636,7 +658,8 @@ func clear_temp_slots_via_ad(on_success: Callable = Callable()) -> void:
 						boxes_packed_count += 1
 						_swap_box_data(matched_box_idx)
 				else:
-					_cleared_color_credit[color] = int(_cleared_color_credit.get(color, 0)) + 1
+					var credit_key := GameConfig.color_shape_key(color, shape)
+					_cleared_color_credit[credit_key] = int(_cleared_color_credit.get(credit_key, 0)) + 1
 				s.queue_free()
 			temp_slot_screws[i] = null
 		apply_ad_recovery()

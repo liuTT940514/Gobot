@@ -7,6 +7,7 @@ class_name Screw
 signal clicked(screw: Screw)
 
 @export var screw_color: String = "red"
+@export var shape: String = "circle"
 @export var screw_radius: float = 18.0
 
 var is_pinned: bool = true
@@ -45,6 +46,7 @@ var _base_x: float = 0.0
 var _shake_tween: Tween = null
 
 func _ready() -> void:
+	shape = GameConfig.normalize_shape(shape)
 	add_to_group("screws")
 	input_event.connect(_on_input_event)
 	# 螺丝 Area2D 放在 Layer 7，只检测点击，不与木板碰撞
@@ -74,11 +76,34 @@ func _process(delta: float) -> void:
 	_update_rope_line()
 
 func _draw() -> void:
-	# 程序化绘制螺丝帽：底盘 + 高光 + 十字槽，零外部贴图
+	# 程序化绘制螺丝帽：按形状绘制底盘与外轮廓 + 高光 + 十字槽，零外部贴图
 	var base := GameConfig.color_for(screw_color)
-	draw_circle(Vector2.ZERO, screw_radius, base)
-	draw_circle(Vector2(-4, -4), screw_radius * 0.42, base.lightened(0.35))
-	draw_arc(Vector2.ZERO, screw_radius, 0.0, TAU, 24, base.darkened(0.35), 2.0)
+	var norm_shape := GameConfig.normalize_shape(shape)
+	var outline_color := base.darkened(0.35)
+	var highlight_color := base.lightened(0.35)
+
+	match norm_shape:
+		"square":
+			var half := screw_radius * 0.88
+			var rect := Rect2(-half, -half, half * 2.0, half * 2.0)
+			draw_rect(rect, base, true)
+			draw_rect(Rect2(-half * 0.75, -half * 0.75, half * 0.7, half * 0.7), highlight_color, true)
+			draw_rect(rect, outline_color, false, 2.0)
+		"triangle":
+			var p_top := Vector2(0.0, -screw_radius * 1.08)
+			var p_right := Vector2(screw_radius * 0.98, screw_radius * 0.82)
+			var p_left := Vector2(-screw_radius * 0.98, screw_radius * 0.82)
+			var tri := PackedVector2Array([p_top, p_right, p_left])
+			draw_colored_polygon(tri, base)
+			draw_circle(Vector2(-2.0, -2.0), screw_radius * 0.28, highlight_color)
+			draw_line(p_top, p_right, outline_color, 2.0)
+			draw_line(p_right, p_left, outline_color, 2.0)
+			draw_line(p_left, p_top, outline_color, 2.0)
+		_:
+			draw_circle(Vector2.ZERO, screw_radius, base)
+			draw_circle(Vector2(-4, -4), screw_radius * 0.42, highlight_color)
+			draw_arc(Vector2.ZERO, screw_radius, 0.0, TAU, 24, outline_color, 2.0)
+
 	var slot_color := base.darkened(0.55)
 	draw_line(Vector2(-screw_radius * 0.45, 0), Vector2(screw_radius * 0.45, 0), slot_color, 3.0)
 	draw_line(Vector2(0, -screw_radius * 0.45), Vector2(0, screw_radius * 0.45), slot_color, 3.0)
@@ -126,6 +151,10 @@ func _draw_badge_number(text: String, text_color: Color) -> void:
 
 func set_color(key: String) -> void:
 	screw_color = key
+	queue_redraw()
+
+func set_shape(s) -> void:
+	shape = GameConfig.normalize_shape(s)
 	queue_redraw()
 
 func set_occluded(v: bool) -> void:

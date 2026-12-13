@@ -4,6 +4,7 @@
 """Standalone solver and anti-greedy validator for Screw Jam level JSONs.
 
 Supports all mechanics with exact runtime parity:
+  - Color + Shape box matching (circle/square/triangle; missing defaults to circle)
   - Geometric plank occlusion
   - Frozen screws (same-plank neighbor thaw)
   - Locked planks (key screw unlock)
@@ -35,6 +36,9 @@ MAX_TEMP_SLOTS = 5
 PLANK_HALF_W = 110.0  # 220 / 2
 PLANK_HALF_H = 30.0   # 60 / 2
 
+SHAPES = ("circle", "square", "triangle")
+SHAPE_TO_ID: Dict[str, int] = {name: idx for idx, name in enumerate(SHAPES)}
+
 
 @dataclass
 class LevelModel:
@@ -46,7 +50,9 @@ class LevelModel:
     colors: Tuple[str, ...]
     color_to_id: Dict[str, int]
     box_sequence: Tuple[int, ...]
+    box_shapes: Tuple[int, ...]
     screw_color: Tuple[int, ...]
+    screw_shape: Tuple[int, ...]
     screw_plank: Tuple[int, ...]
     screw_layer: Tuple[int, ...]
     screw_x: Tuple[float, ...]
@@ -109,6 +115,7 @@ def check_schema(level: dict) -> Tuple[bool, str]:
     planks = level["planks"]
     screws = level["screws"]
     box_seq = level["box_sequence"]
+    box_shapes_raw = level.get("box_shapes")
     num_planks = len(planks)
     num_screws = len(screws)
 
@@ -118,7 +125,19 @@ def check_schema(level: dict) -> Tuple[bool, str]:
     if len(box_seq) != num_screws // BOX_CAPACITY:
         return False, f"len(box_sequence)={len(box_seq)} != {num_screws // BOX_CAPACITY}"
 
-    screw_counts: Dict[str, int] = {}
+    if box_shapes_raw is not None:
+        if not isinstance(box_shapes_raw, list):
+            return False, "box_shapes must be a list when present"
+        if len(box_shapes_raw) != len(box_seq):
+            return False, f"len(box_shapes)={len(box_shapes_raw)} != len(box_sequence)={len(box_seq)}"
+        for bi, sh in enumerate(box_shapes_raw):
+            if not isinstance(sh, str) or sh not in SHAPE_TO_ID:
+                return False, f"box_shapes[{bi}] has invalid shape={sh}"
+        box_shapes = box_shapes_raw
+    else:
+        box_shapes = ["circle"] * len(box_seq)
+
+    screw_pair_counts: Dict[Tuple[str, str], int] = {}
     for idx, s in enumerate(screws):
         p_idx = s.get("plank_index")
         if not isinstance(p_idx, int) or not (0 <= p_idx < num_planks):
@@ -126,7 +145,13 @@ def check_schema(level: dict) -> Tuple[bool, str]:
         c = s.get("color")
         if not isinstance(c, str) or not c:
             return False, f"screw {idx} has invalid color={c}"
-        screw_counts[c] = screw_counts.get(c, 0) + 1
+        sh = s.get("shape", "circle")
+        if sh is None:
+            sh = "circle"
+        if not isinstance(sh, str) or sh not in SHAPE_TO_ID:
+            return False, f"screw {idx} has invalid shape={sh}"
+        pair = (c, sh)
+        screw_pair_counts[pair] = screw_pair_counts.get(pair, 0) + 1
         if s.get("frozen") and int(s.get("thaw_neighbors", 0)) < 1:
             return False, f"frozen screw {idx} has thaw_neighbors < 1"
         if s.get("bomb") and int(s.get("fuse", 0)) < 3:
@@ -140,15 +165,16 @@ def check_schema(level: dict) -> Tuple[bool, str]:
         if "shutter_phase" in s and s["shutter_phase"] not in (0, 1):
             return False, f"screw {idx} has invalid shutter_phase={s['shutter_phase']}"
 
-    box_counts: Dict[str, int] = {}
-    for c in box_seq:
-        box_counts[c] = box_counts.get(c, 0) + BOX_CAPACITY
+    box_pair_counts: Dict[Tuple[str, str], int] = {}
+    for c, sh in zip(box_seq, box_shapes):
+        pair = (c, sh)
+        box_pair_counts[pair] = box_pair_counts.get(pair, 0) + BOX_CAPACITY
 
-    for c, cnt in screw_counts.items():
+    for pair, cnt in screw_pair_counts.items():
         if cnt % BOX_CAPACITY != 0:
-            return False, f"color '{c}' count ({cnt}) is not a multiple of {BOX_CAPACITY}"
-    if screw_counts != box_counts:
-        return False, f"screw color counts {screw_counts} != box_sequence counts {box_counts}"
+            return False, f"(color, shape) {pair} count ({cnt}) is not a multiple of {BOX_CAPACITY}"
+    if screw_pair_counts != box_pair_counts:
+        return False, f"screw (color, shape) counts {screw_pair_counts} != box counts {box_pair_counts}"
 
     for p_idx, p in enumerate(planks):
         if p.get("locked"):
@@ -178,6 +204,7 @@ def compile_level(level: dict) -> LevelModel:
     planks = level["planks"]
     screws = level["screws"]
     box_seq_raw = level["box_sequence"]
+    box_shapes_raw = level.get("box_shapes")
 
     palette: List[str] = []
     color_to_id: Dict[str, int] = {}
@@ -191,11 +218,17 @@ def compile_level(level: dict) -> LevelModel:
             color_to_id[c] = len(palette)
             palette.append(c)
 
+    if box_shapes_raw is not None:
+        box_shapes = tuple(SHAPE_TO_ID.get(str(sh), 0) for sh in box_shapes_raw)
+    else:
+        box_shapes = tuple(0 for _ in box_seq_raw)
+
     num_planks = len(planks)
     num_screws = len(screws)
 
     plank_screw_mask = [0] * num_planks
     screw_color: List[int] = []
+    screw_shape: List[int] = []
     screw_plank: List[int] = []
     screw_layer: List[int] = []
     screw_x: List[float] = []
@@ -213,6 +246,8 @@ def compile_level(level: dict) -> LevelModel:
         p_idx = int(s["plank_index"])
         plank_screw_mask[p_idx] |= (1 << i)
         screw_color.append(color_to_id[s["color"]])
+        raw_sh = s.get("shape", "circle")
+        screw_shape.append(SHAPE_TO_ID.get(str(raw_sh) if raw_sh is not None else "circle", 0))
         screw_plank.append(p_idx)
         screw_layer.append(int(planks[p_idx]["layer"]))
         screw_x.append(float(s["x"]))
@@ -269,7 +304,9 @@ def compile_level(level: dict) -> LevelModel:
         colors=tuple(palette),
         color_to_id=color_to_id,
         box_sequence=tuple(color_to_id[c] for c in box_seq_raw),
+        box_shapes=box_shapes,
         screw_color=tuple(screw_color),
+        screw_shape=tuple(screw_shape),
         screw_plank=tuple(screw_plank),
         screw_layer=tuple(screw_layer),
         screw_x=tuple(screw_x),
@@ -288,11 +325,11 @@ def compile_level(level: dict) -> LevelModel:
     )
 
 
-def _init_boxes(model: LevelModel) -> Tuple[Tuple[Tuple[int, int], ...], int]:
-    boxes: List[Tuple[int, int]] = []
+def _init_boxes(model: LevelModel) -> Tuple[Tuple[Tuple[int, int, int], ...], int]:
+    boxes: List[Tuple[int, int, int]] = []
     q_idx = 0
     while len(boxes) < ACTIVE_BOX_SLOTS and q_idx < len(model.box_sequence):
-        boxes.append((model.box_sequence[q_idx], 0))
+        boxes.append((model.box_sequence[q_idx], model.box_shapes[q_idx], 0))
         q_idx += 1
     boxes.sort()
     return tuple(boxes), q_idx
@@ -339,28 +376,29 @@ def _get_clickable_screws(
 def _route_single_screw(
     model: LevelModel,
     s_color: int,
-    box_list: List[Tuple[int, int]],
+    s_shape: int,
+    box_list: List[Tuple[int, int, int]],
     q_idx: int,
-    temp_list: List[int],
+    temp_list: List[Tuple[int, int]],
 ) -> Optional[Tuple[int, int]]:
-    """Route one screw color into active boxes or temp slots, then run box-replace & auto-collect.
+    """Route one screw (color, shape) into active boxes or temp slots, then run box-replace & auto-collect.
 
     Mutates box_list and temp_list in place. Returns (new_q_idx, peak_temp_this_screw) or None on overflow.
     """
     best_box = -1
     best_cnt = -1
-    for bi, (bc, cnt) in enumerate(box_list):
-        if bc == s_color and cnt < BOX_CAPACITY and cnt > best_cnt:
+    for bi, (bc, bs, cnt) in enumerate(box_list):
+        if bc == s_color and bs == s_shape and cnt < BOX_CAPACITY and cnt > best_cnt:
             best_box = bi
             best_cnt = cnt
 
     if best_box >= 0:
-        bc, cnt = box_list[best_box]
-        box_list[best_box] = (bc, cnt + 1)
+        bc, bs, cnt = box_list[best_box]
+        box_list[best_box] = (bc, bs, cnt + 1)
     else:
         if len(temp_list) >= MAX_TEMP_SLOTS:
             return None
-        temp_list.append(s_color)
+        temp_list.append((s_color, s_shape))
 
     peak_step = len(temp_list)
 
@@ -368,9 +406,9 @@ def _route_single_screw(
     while True:
         changed = False
         for bi in range(len(box_list) - 1, -1, -1):
-            if box_list[bi][1] >= BOX_CAPACITY:
+            if box_list[bi][2] >= BOX_CAPACITY:
                 if q_idx < len(model.box_sequence):
-                    box_list[bi] = (model.box_sequence[q_idx], 0)
+                    box_list[bi] = (model.box_sequence[q_idx], model.box_shapes[q_idx], 0)
                     q_idx += 1
                 else:
                     box_list.pop(bi)
@@ -378,16 +416,16 @@ def _route_single_screw(
 
         if temp_list and box_list:
             for ti in range(len(temp_list)):
-                tc = temp_list[ti]
+                tc, ts = temp_list[ti]
                 target_bi = -1
                 target_cnt = -1
-                for bi, (bc, cnt) in enumerate(box_list):
-                    if bc == tc and cnt < BOX_CAPACITY and cnt > target_cnt:
+                for bi, (bc, bs, cnt) in enumerate(box_list):
+                    if bc == tc and bs == ts and cnt < BOX_CAPACITY and cnt > target_cnt:
                         target_bi = bi
                         target_cnt = cnt
                 if target_bi >= 0:
-                    bc, cnt = box_list[target_bi]
-                    box_list[target_bi] = (bc, cnt + 1)
+                    bc, bs, cnt = box_list[target_bi]
+                    box_list[target_bi] = (bc, bs, cnt + 1)
                     temp_list.pop(ti)
                     changed = True
                     break
@@ -402,12 +440,12 @@ def _step_state(
     model: LevelModel,
     pinned_mask: int,
     thaw_state: Tuple[int, ...],
-    boxes: Tuple[Tuple[int, int], ...],
+    boxes: Tuple[Tuple[int, int, int], ...],
     q_idx: int,
-    temp_slots: Tuple[int, ...],
+    temp_slots: Tuple[Tuple[int, int], ...],
     removal_count: int,
     screw_idx: int,
-) -> Optional[Tuple[int, Tuple[int, ...], Tuple[Tuple[int, int], ...], int, Tuple[int, ...], int, int]]:
+) -> Optional[Tuple[int, Tuple[int, ...], Tuple[Tuple[int, int, int], ...], int, Tuple[Tuple[int, int], ...], int, int]]:
     """Apply clicking screw_idx (and its rope partner, if any, in the same action).
 
     Returns (new_pinned, new_thaw, new_boxes, new_q_idx, new_temp, new_removals, peak_temp_step)
@@ -451,7 +489,14 @@ def _step_state(
     peak_step = len(temp_list)
 
     for r_idx in removed:
-        routed = _route_single_screw(model, model.screw_color[r_idx], box_list, q_idx, temp_list)
+        routed = _route_single_screw(
+            model,
+            model.screw_color[r_idx],
+            model.screw_shape[r_idx],
+            box_list,
+            q_idx,
+            temp_list,
+        )
         if routed is None:
             return None
         q_idx, step_peak = routed
@@ -483,18 +528,19 @@ def solve_level(
     init_pinned = (1 << model.num_screws) - 1
     init_thaw = tuple(thaw for _, thaw in model.frozen_screws)
     init_boxes, init_q = _init_boxes(model)
-    init_temp: Tuple[int, ...] = ()
+    init_temp: Tuple[Tuple[int, int], ...] = ()
 
     visited = set()
     states_visited = 0
     deadline = t0 + time_limit
 
     box_seq = model.box_sequence
+    box_shapes = model.box_shapes
     seq_len = len(box_seq)
 
-    def next_color_dist(color_id: int, q_idx: int) -> int:
+    def next_pair_dist(color_id: int, shape_id: int, q_idx: int) -> int:
         for k in range(q_idx, seq_len):
-            if box_seq[k] == color_id:
+            if box_seq[k] == color_id and box_shapes[k] == shape_id:
                 return k - q_idx
         return seq_len + 1
 
@@ -508,9 +554,9 @@ def solve_level(
     def dfs(
         pinned_mask: int,
         thaw_state: Tuple[int, ...],
-        boxes: Tuple[Tuple[int, int], ...],
+        boxes: Tuple[Tuple[int, int, int], ...],
         q_idx: int,
-        temp_slots: Tuple[int, ...],
+        temp_slots: Tuple[Tuple[int, int], ...],
         removal_count: int,
         peak_so_far: int,
     ) -> Optional[Tuple[int, List[int]]]:
@@ -557,25 +603,28 @@ def solve_level(
                 return None
 
         # Heuristic move ordering: higher score tried first.
-        active_color_max_cnt: Dict[int, int] = {}
-        for bc, cnt in boxes:
-            if cnt < BOX_CAPACITY and cnt > active_color_max_cnt.get(bc, -1):
-                active_color_max_cnt[bc] = cnt
+        active_pair_max_cnt: Dict[Tuple[int, int], int] = {}
+        for bc, bs, cnt in boxes:
+            pair = (bc, bs)
+            if cnt < BOX_CAPACITY and cnt > active_pair_max_cnt.get(pair, -1):
+                active_pair_max_cnt[pair] = cnt
 
         scored_moves: List[Tuple[int, int]] = []
         for s_idx in clickable:
             c = model.screw_color[s_idx]
+            sh = model.screw_shape[s_idx]
+            pair = (c, sh)
             score = 0
-            if c in active_color_max_cnt:
-                score += 1000 + active_color_max_cnt[c] * 120
+            if pair in active_pair_max_cnt:
+                score += 1000 + active_pair_max_cnt[pair] * 120
             else:
-                dist = next_color_dist(c, q_idx)
+                dist = next_pair_dist(c, sh, q_idx)
                 score += max(0, 200 - dist * 20)
 
             partner = model.screw_rope[s_idx]
             if partner >= 0 and (pinned_mask & (1 << partner)):
-                pc = model.screw_color[partner]
-                if pc in active_color_max_cnt:
+                p_pair = (model.screw_color[partner], model.screw_shape[partner])
+                if p_pair in active_pair_max_cnt:
                     score += 400
                 else:
                     score -= 120
@@ -651,7 +700,7 @@ def greedy_play(level: dict, seed: int) -> Tuple[bool, int]:
     pinned_mask = (1 << model.num_screws) - 1
     thaw_state = tuple(thaw for _, thaw in model.frozen_screws)
     boxes, q_idx = _init_boxes(model)
-    temp_slots: Tuple[int, ...] = ()
+    temp_slots: Tuple[Tuple[int, int], ...] = ()
     removal_count = 0
     peak_slots = 0
 

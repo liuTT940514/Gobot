@@ -156,7 +156,8 @@ func _refresh_one_box(boxes: Array, idx: int, icon: ColorRect, label: Label) -> 
 		label.text = "—"
 	else:
 		icon.color = GameConfig.color_for(color_key)
-		label.text = "%d/%d" % [int(box.get("count", 0)), int(box.get("capacity", 3))]
+		var shape_sym := GameConfig.shape_symbol(box.get("shape", "circle"))
+		label.text = "%s %d/%d" % [shape_sym, int(box.get("count", 0)), int(box.get("capacity", 3))]
 
 func _on_hammer_mode_changed(active: bool) -> void:
 	if _btn_hammer:

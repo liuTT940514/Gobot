@@ -8,9 +8,9 @@ Mechanic unlock curve:
   - Levels 10-19: Frozen only (1-2)
   - Levels 20-29: + Rope (1-2 pairs) & Frozen (+ Locked plank from L25)
   - Levels 30-34: + Shutter (1-2) interleaved with Frozen/Rope/Locked
-  - Levels 35+  : All 5 mechanics (Frozen, Rope, Locked, Shutter, Bomb) with
-                  varying counts & combinations (hard boss every 5th level,
-                  lighter release level right after).
+  - Levels 35-49: All 5 obstacles (Frozen, Rope, Locked, Shutter, Bomb)
+  - Levels 50+  : + Shaped screws (circle / square / triangle) with rising
+                  proportion (~1/3 at L50 -> ~2/3 at L100).
 
 Usage:
     python tools/generate_levels.py [output_dir]
@@ -33,16 +33,20 @@ if _TOOLS_DIR not in sys.path:
 
 from validate_levels import (  # noqa: E402
     BOX_CAPACITY,
+    SHAPES,
     ValidationReport,
     validate_level,
 )
 
 COLORS = ["red", "blue", "green", "yellow", "purple"]
+NON_CIRCLE_SHAPES = ["square", "triangle"]
+SHAPED_START_LEVEL = 50
 PLANK_PALETTE = ["#E6A23C", "#67C23A", "#409EFF", "#F56C6C", "#909399"]
 MAX_LAYERS = 5
 LEVEL_COUNT = 100
 MASTER_SEED = 20261212
 MAX_CANDIDATES_PER_LEVEL = 200
+MAX_SHAPED_CANDIDATES_PER_LEVEL = 80
 
 # Portrait 720x1280 playfield bounds
 AREA_CX_RANGE = (310, 410)
@@ -170,6 +174,15 @@ def _obstacle_budget(level_id: int, is_boss: bool) -> Dict[str, int]:
     }
 
 
+def _shaped_group_count(level_id: int, total_groups: int) -> int:
+    """Return how many 3-screw groups should be non-circle for level_id >= 50."""
+    if level_id < SHAPED_START_LEVEL:
+        return 0
+    progress = min(1.0, max(0.0, (level_id - SHAPED_START_LEVEL) / float(LEVEL_COUNT - SHAPED_START_LEVEL)))
+    ratio = (1.0 / 3.0) + (1.0 / 3.0) * progress
+    return max(1, min(total_groups, int(round(total_groups * ratio))))
+
+
 def _build_planks(num_planks: int, rng: random.Random) -> List[dict]:
     """Create staggered overlapping planks across layers 1..MAX_LAYERS."""
     planks: List[dict] = []
@@ -196,56 +209,76 @@ def _build_planks(num_planks: int, rng: random.Random) -> List[dict]:
 
 
 def _distribute_screws_to_planks(
+    level_id: int,
     num_planks: int,
     total_screws: int,
     active_colors: List[str],
     rng: random.Random,
-) -> List[List[str]]:
-    """Assign colors to planks so each color total is a multiple of 3 and planks are mixed."""
-    total_groups = total_screws // BOX_CAPACITY
-    color_pool: List[str] = []
-    for c in active_colors:
-        color_pool.extend([c] * BOX_CAPACITY)
-    for _ in range(total_groups - len(active_colors)):
-        c = rng.choice(active_colors)
-        color_pool.extend([c] * BOX_CAPACITY)
+) -> List[List[Tuple[str, Optional[str]]]]:
+    """Assign (color, shape) to planks so each (color, shape) total is a multiple of 3.
 
-    rng.shuffle(color_pool)
+    For levels < 50, shape is None so no shape fields are emitted and RNG stays unchanged.
+    """
+    total_groups = total_screws // BOX_CAPACITY
+    group_colors: List[str] = list(active_colors)
+    for _ in range(total_groups - len(active_colors)):
+        group_colors.append(rng.choice(active_colors))
+
+    if level_id < SHAPED_START_LEVEL:
+        pool: List[Tuple[str, Optional[str]]] = []
+        for c in group_colors:
+            pool.extend([(c, None)] * BOX_CAPACITY)
+    else:
+        num_shaped = _shaped_group_count(level_id, total_groups)
+        group_shapes: List[str] = ["circle"] * total_groups
+        shaped_indices = list(range(total_groups))
+        rng.shuffle(shaped_indices)
+        for k, g_idx in enumerate(shaped_indices[:num_shaped]):
+            group_shapes[g_idx] = NON_CIRCLE_SHAPES[k % len(NON_CIRCLE_SHAPES)]
+        pool = []
+        for c, sh in zip(group_colors, group_shapes):
+            pool.extend([(c, sh)] * BOX_CAPACITY)
+
+    rng.shuffle(pool)
 
     plank_sizes = [total_screws // num_planks] * num_planks
     for i in range(total_screws % num_planks):
         plank_sizes[i] += 1
     rng.shuffle(plank_sizes)
 
-    plank_colors: List[List[str]] = []
+    plank_items: List[List[Tuple[str, Optional[str]]]] = []
     cursor = 0
     for sz in plank_sizes:
-        chunk = color_pool[cursor:cursor + sz]
+        chunk = pool[cursor:cursor + sz]
         cursor += sz
-        plank_colors.append(chunk)
+        plank_items.append(chunk)
 
-    for p_idx, chunk in enumerate(plank_colors):
-        if len(chunk) >= 2 and len(set(chunk)) == 1:
+    for p_idx, chunk in enumerate(plank_items):
+        if len(chunk) >= 2 and len({c for c, _ in chunk}) == 1:
             for other_idx in range(num_planks):
                 if other_idx == p_idx:
                     continue
-                other_chunk = plank_colors[other_idx]
-                for j, oc in enumerate(other_chunk):
-                    if oc != chunk[0]:
+                other_chunk = plank_items[other_idx]
+                for j, (oc, _osh) in enumerate(other_chunk):
+                    if oc != chunk[0][0]:
                         chunk[0], other_chunk[j] = other_chunk[j], chunk[0]
                         break
-                if len(set(chunk)) > 1:
+                if len({c for c, _ in chunk}) > 1:
                     break
 
-    return plank_colors
+    return plank_items
 
 
-def _place_screws(planks: List[dict], plank_colors: List[List[str]], rng: random.Random) -> List[dict]:
+def _place_screws(
+    planks: List[dict],
+    plank_items: List[List[Tuple[str, Optional[str]]]],
+    rng: random.Random,
+) -> List[dict]:
     """Place screws in each plank's local frame (|dx|<=90, |dy|<=20) and rotate to world."""
     screws: List[dict] = []
     for p_idx, plank in enumerate(planks):
-        colors = plank_colors[p_idx]
-        n = len(colors)
+        items = plank_items[p_idx]
+        n = len(items)
         cx = plank["x"]
         cy = plank["y"]
         rot = plank["rot"]
@@ -253,7 +286,7 @@ def _place_screws(planks: List[dict], plank_colors: List[List[str]], rng: random
         cos_r = math.cos(rad)
         sin_r = math.sin(rad)
 
-        for i, color in enumerate(colors):
+        for i, (color, shape) in enumerate(items):
             if n == 1:
                 dx, dy = 0, 0
             else:
@@ -265,12 +298,15 @@ def _place_screws(planks: List[dict], plank_colors: List[List[str]], rng: random
 
             rx = dx * cos_r - dy * sin_r
             ry = dx * sin_r + dy * cos_r
-            screws.append({
+            screw_dict: dict = {
                 "x": round(cx + rx, 2),
                 "y": round(cy + ry, 2),
                 "color": color,
                 "plank_index": p_idx,
-            })
+            }
+            if shape is not None:
+                screw_dict["shape"] = shape
+            screws.append(screw_dict)
     return screws
 
 
@@ -401,46 +437,164 @@ def _inject_obstacles(
             screws[pick]["fuse"] = rng.randint(5, 8) if not is_boss else rng.randint(4, 7)
 
 
-def _build_anti_greedy_box_sequence(
+def _build_shaped_box_sequence(
     planks: List[dict],
     screws: List[dict],
     rng: random.Random,
-) -> List[str]:
-    """Construct a shuffled box_sequence that pushes top-layer abundant colors back 1-2 slots."""
-    total_counts = Counter(s["color"] for s in screws)
-    boxes: List[str] = []
-    for c, cnt in total_counts.items():
-        boxes.extend([c] * (cnt // BOX_CAPACITY))
+    aggression: int = 1,
+) -> Tuple[List[str], List[str]]:
+    """Build (box_sequence, box_shapes) for L>=50 with controlled accessibility + temp-slot pressure.
 
+    aggression:
+      0 = closer to accessibility order (higher solvability)
+      1 = balanced opening mismatch + local window swaps
+      2 = stronger top-pair delay + wider local window swaps (higher temp peak)
+    """
     max_layer = max(p["layer"] for p in planks)
-    top_counts = Counter(
-        s["color"] for s in screws if planks[s["plank_index"]]["layer"] == max_layer
-    )
-    buried_counts = Counter(
-        s["color"]
-        for s in screws
-        if planks[s["plank_index"]]["layer"] < max_layer
-        or planks[s["plank_index"]].get("locked", False)
-    )
 
-    rng.shuffle(boxes)
+    screw_depth: List[float] = []
+    top_colors = set()
+    for s in screws:
+        p = planks[s["plank_index"]]
+        d = float(max_layer - p["layer"])
+        if p["layer"] == max_layer:
+            top_colors.add(s["color"])
+        if p.get("locked", False):
+            d += 1.5
+        if s.get("frozen", False):
+            d += 1.0
+        if s.get("shutter", False):
+            d += 0.3
+        screw_depth.append(d)
 
-    if top_counts:
-        top_abundant_color = top_counts.most_common(1)[0][0]
-        if top_abundant_color in boxes[:2] and len(boxes) >= 3:
-            idx = boxes.index(top_abundant_color)
-            shift = rng.randint(1, 2)
-            new_idx = min(len(boxes) - 1, idx + shift)
-            boxes.insert(new_idx, boxes.pop(idx))
+    pair_screws: Dict[Tuple[str, str], List[int]] = {}
+    for idx, s in enumerate(screws):
+        pair = (s["color"], s.get("shape", "circle"))
+        pair_screws.setdefault(pair, []).append(idx)
 
-    if buried_counts and len(boxes) >= 2:
-        buried_colors = [c for c, _ in buried_counts.most_common()]
-        target = buried_colors[0]
-        if target not in boxes[:2] and target in boxes:
-            idx = boxes.index(target)
-            boxes.insert(rng.randint(0, 1), boxes.pop(idx))
+    # Sort each pair's screws by accessibility and chunk into 3-screw box groups.
+    # Entry: (sort_key, top_count, pair)
+    box_entries: List[Tuple[float, int, Tuple[str, str]]] = []
+    jitter_scale = 0.25 if aggression == 0 else (0.45 if aggression == 1 else 0.70)
+    for pair, idxs in pair_screws.items():
+        idxs.sort(key=lambda i: screw_depth[i])
+        for start in range(0, len(idxs), BOX_CAPACITY):
+            chunk = idxs[start:start + BOX_CAPACITY]
+            depths = [screw_depth[i] for i in chunk]
+            comp_depth = depths[-1] * 0.7 + (sum(depths) / len(depths)) * 0.3
+            top_cnt = sum(1 for i in chunk if planks[screws[i]["plank_index"]]["layer"] == max_layer)
+            box_entries.append((comp_depth + rng.uniform(0.0, jitter_scale), top_cnt, pair))
 
-    return boxes
+    box_entries.sort(key=lambda e: e[0])
+    box_pairs: List[Tuple[str, str]] = [e[2] for e in box_entries]
+    top_cnts: List[int] = [e[1] for e in box_entries]
+    n_boxes = len(box_pairs)
+
+    # 1. Push top-layer-abundant pairs out of opening active slots [0, 1] so early clicks buffer.
+    if n_boxes >= 4:
+        delay_lo, delay_hi = (1, 2) if aggression == 0 else ((2, 3) if aggression == 1 else (2, 4))
+        for slot in (0, 1):
+            if top_cnts[slot] >= 2:
+                shift = rng.randint(delay_lo, delay_hi)
+                new_idx = min(n_boxes - 1, slot + shift)
+                box_pairs.insert(new_idx, box_pairs.pop(slot))
+                top_cnts.insert(new_idx, top_cnts.pop(slot))
+
+    # 2. Promote a reachable pair from [2..5] that has <=1 screw on top (preferring color-on-top,
+    #    different-shape mismatch) into opening slot 0 or 1 to force buffering without deadlocking.
+    if aggression >= 1 and n_boxes >= 4:
+        search_end = min(n_boxes, 5 if aggression == 1 else 6)
+        preferred = [
+            i for i in range(2, search_end)
+            if top_cnts[i] <= 1 and box_pairs[i][0] in top_colors
+        ]
+        fallback_cands = [i for i in range(2, search_end) if top_cnts[i] <= 1]
+        pick_pool = preferred if preferred else fallback_cands
+        if pick_pool:
+            src = rng.choice(pick_pool)
+            dst = rng.randint(0, 1)
+            box_pairs.insert(dst, box_pairs.pop(src))
+            top_cnts.insert(dst, top_cnts.pop(src))
+
+    # 3. Local-window shuffling on the remainder [2:] to sustain midgame temp pressure
+    #    while keeping deeply buried pairs near the back for solvability.
+    win_size = 2 if aggression == 0 else (3 if aggression == 1 else 4)
+    if n_boxes > 3 and win_size >= 2:
+        step = max(2, win_size - 1)
+        for start in range(2, n_boxes - 1, step):
+            end = min(n_boxes, start + win_size)
+            sub = box_pairs[start:end]
+            rng.shuffle(sub)
+            box_pairs[start:end] = sub
+
+    box_sequence = [c for c, _ in box_pairs]
+    box_shapes = [sh for _, sh in box_pairs]
+    return box_sequence, box_shapes
+
+
+def _build_anti_greedy_box_sequence(
+    level_id: int,
+    planks: List[dict],
+    screws: List[dict],
+    rng: random.Random,
+    aggression: int = 1,
+) -> Tuple[List[str], Optional[List[str]]]:
+    """Construct a shuffled box_sequence (and parallel box_shapes for L>=50) pushing top-layer abundant groups back."""
+    if level_id < SHAPED_START_LEVEL:
+        total_counts = Counter(s["color"] for s in screws)
+        boxes: List[str] = []
+        for c, cnt in total_counts.items():
+            boxes.extend([c] * (cnt // BOX_CAPACITY))
+
+        max_layer = max(p["layer"] for p in planks)
+        top_counts = Counter(
+            s["color"] for s in screws if planks[s["plank_index"]]["layer"] == max_layer
+        )
+        buried_counts = Counter(
+            s["color"]
+            for s in screws
+            if planks[s["plank_index"]]["layer"] < max_layer
+            or planks[s["plank_index"]].get("locked", False)
+        )
+
+        rng.shuffle(boxes)
+
+        if top_counts:
+            top_abundant_color = top_counts.most_common(1)[0][0]
+            if top_abundant_color in boxes[:2] and len(boxes) >= 3:
+                idx = boxes.index(top_abundant_color)
+                shift = rng.randint(1, 2)
+                new_idx = min(len(boxes) - 1, idx + shift)
+                boxes.insert(new_idx, boxes.pop(idx))
+
+        if buried_counts and len(boxes) >= 2:
+            buried_colors = [c for c, _ in buried_counts.most_common()]
+            target = buried_colors[0]
+            if target not in boxes[:2] and target in boxes:
+                idx = boxes.index(target)
+                boxes.insert(rng.randint(0, 1), boxes.pop(idx))
+
+        return boxes, None
+
+    return _build_shaped_box_sequence(planks, screws, rng, aggression=aggression)
+
+
+def _make_level_dict(
+    level_id: int,
+    box_sequence: List[str],
+    box_shapes: Optional[List[str]],
+    planks: List[dict],
+    screws: List[dict],
+) -> dict:
+    level: dict = {
+        "level_id": level_id,
+        "box_sequence": box_sequence,
+    }
+    if box_shapes is not None:
+        level["box_shapes"] = box_shapes
+    level["planks"] = planks
+    level["screws"] = screws
+    return level
 
 
 def _generate_candidate(level_id: int, rng: random.Random) -> dict:
@@ -449,17 +603,41 @@ def _generate_candidate(level_id: int, rng: random.Random) -> dict:
     active_colors = COLORS[:num_colors]
 
     planks = _build_planks(num_planks, rng)
-    plank_colors = _distribute_screws_to_planks(num_planks, total_screws, active_colors, rng)
-    screws = _place_screws(planks, plank_colors, rng)
+    plank_items = _distribute_screws_to_planks(level_id, num_planks, total_screws, active_colors, rng)
+    screws = _place_screws(planks, plank_items, rng)
     _inject_obstacles(level_id, planks, screws, is_boss, rng)
-    box_sequence = _build_anti_greedy_box_sequence(planks, screws, rng)
+    box_sequence, box_shapes = _build_anti_greedy_box_sequence(level_id, planks, screws, rng)
 
-    return {
-        "level_id": level_id,
-        "box_sequence": box_sequence,
-        "planks": planks,
-        "screws": screws,
-    }
+    return _make_level_dict(level_id, box_sequence, box_shapes, planks, screws)
+
+
+def _assert_level_invariants(level_data: dict) -> None:
+    """Self-check assertions for generated levels, including L>=50 shape invariants."""
+    level_id = int(level_data["level_id"])
+    screws = level_data["screws"]
+    box_seq = level_data["box_sequence"]
+    assert len(screws) % BOX_CAPACITY == 0, f"L{level_id}: total screws not multiple of 3"
+    assert len(box_seq) == len(screws) // BOX_CAPACITY, f"L{level_id}: box_sequence length mismatch"
+
+    if level_id < SHAPED_START_LEVEL:
+        assert "box_shapes" not in level_data, f"L{level_id}: unexpected box_shapes on level < 50"
+        assert all("shape" not in s for s in screws), f"L{level_id}: unexpected screw shape on level < 50"
+    else:
+        assert "box_shapes" in level_data, f"L{level_id}: missing box_shapes on level >= 50"
+        box_shapes = level_data["box_shapes"]
+        assert len(box_shapes) == len(box_seq), f"L{level_id}: len(box_shapes) != len(box_sequence)"
+        pair_counts: Counter = Counter()
+        for s in screws:
+            sh = s.get("shape")
+            assert sh in SHAPES, f"L{level_id}: invalid screw shape {sh}"
+            pair_counts[(s["color"], sh)] += 1
+        for pair, cnt in pair_counts.items():
+            assert cnt % BOX_CAPACITY == 0, f"L{level_id}: (color,shape) {pair} count {cnt} % 3 != 0"
+        box_pair_counts: Counter = Counter()
+        for c, sh in zip(box_seq, box_shapes):
+            assert sh in SHAPES, f"L{level_id}: invalid box shape {sh}"
+            box_pair_counts[(c, sh)] += BOX_CAPACITY
+        assert pair_counts == box_pair_counts, f"L{level_id}: screw/box (color,shape) mismatch"
 
 
 def generate_validated_level(
@@ -470,27 +648,72 @@ def generate_validated_level(
     """Try up to K candidates; return first passing both solvability and anti-greedy filters."""
     best_solvable: Optional[Tuple[dict, ValidationReport]] = None
 
-    for _attempt in range(max_candidates):
-        cand = _generate_candidate(level_id, rng)
-        for shuffle_try in range(3):
-            if shuffle_try > 0:
-                cand = {
-                    "level_id": cand["level_id"],
-                    "box_sequence": _build_anti_greedy_box_sequence(
-                        cand["planks"], cand["screws"], rng
-                    ),
-                    "planks": cand["planks"],
-                    "screws": cand["screws"],
-                }
-            rep = validate_level(cand, max_states=150_000, time_limit=1.0, greedy_trials=16)
-            if rep.passed:
-                return cand, rep, False
-            if rep.solvable:
-                if best_solvable is None or rep.sol_peak_temp > best_solvable[1].sol_peak_temp:
-                    best_solvable = (cand, rep)
+    if level_id < SHAPED_START_LEVEL:
+        for _attempt in range(max_candidates):
+            cand = _generate_candidate(level_id, rng)
+            for shuffle_try in range(3):
+                if shuffle_try > 0:
+                    box_seq, box_shapes = _build_anti_greedy_box_sequence(
+                        level_id, cand["planks"], cand["screws"], rng
+                    )
+                    cand = _make_level_dict(
+                        cand["level_id"], box_seq, box_shapes, cand["planks"], cand["screws"]
+                    )
+                rep = validate_level(cand, max_states=150_000, time_limit=1.0, greedy_trials=16)
+                if rep.passed:
+                    _assert_level_invariants(cand)
+                    return cand, rep, False
+                if rep.solvable:
+                    if best_solvable is None or rep.sol_peak_temp > best_solvable[1].sol_peak_temp:
+                        best_solvable = (cand, rep)
+    else:
+        shaped_budget = min(max_candidates, MAX_SHAPED_CANDIDATES_PER_LEVEL)
+        for _attempt in range(shaped_budget):
+            cand = _generate_candidate(level_id, rng)
+            aggression = 1
+            for shuffle_try in range(4):
+                if shuffle_try > 0:
+                    box_seq, box_shapes = _build_shaped_box_sequence(
+                        cand["planks"], cand["screws"], rng, aggression=aggression
+                    )
+                    cand = _make_level_dict(
+                        cand["level_id"], box_seq, box_shapes, cand["planks"], cand["screws"]
+                    )
+                rep = validate_level(cand, max_states=50_000, time_limit=0.35, greedy_trials=16)
+                if rep.passed:
+                    # Confirm with full validator settings so standalone validate_levels.py agrees.
+                    full_rep = validate_level(cand, max_states=200_000, time_limit=2.0, greedy_trials=20)
+                    if full_rep.passed:
+                        _assert_level_invariants(cand)
+                        return cand, full_rep, False
+                    rep = full_rep
+
+                if rep.solvable:
+                    if best_solvable is None or (
+                        rep.sol_peak_temp > best_solvable[1].sol_peak_temp
+                        or (
+                            rep.sol_peak_temp == best_solvable[1].sol_peak_temp
+                            and rep.greedy_win_rate < best_solvable[1].greedy_win_rate
+                        )
+                    ):
+                        best_solvable = (cand, rep)
+                    # Solvable but failed anti-greedy -> increase temp-slot pressure.
+                    aggression = 2
+                else:
+                    # Unsolvable within budget -> relax toward accessibility order.
+                    aggression = 0
 
     if best_solvable is not None:
-        return best_solvable[0], best_solvable[1], True
+        cand_fb, rep_fb = best_solvable
+        _assert_level_invariants(cand_fb)
+        print(
+            f"WARNING: L{level_id} exhausted candidates without full pass; "
+            f"using best solvable fallback (solvable={rep_fb.solvable}, "
+            f"anti_greedy={rep_fb.anti_greedy_ok}, sol_peak={rep_fb.sol_peak_temp}, "
+            f"g_win={rep_fb.greedy_win_rate * 100:.1f}%)",
+            file=sys.stderr,
+        )
+        return cand_fb, rep_fb, True
 
     # Ultra-safe deterministic fallback: unlock-order box_sequence on a fresh layout.
     fallback = _generate_candidate(level_id, rng)
@@ -500,16 +723,38 @@ def generate_validated_level(
         screws,
         key=lambda s: (-planks[s["plank_index"]]["layer"], s["x"]),
     )
-    box_seq: List[str] = []
-    counts: Dict[str, int] = {}
-    for s in unlocked_order:
-        c = s["color"]
-        counts[c] = counts.get(c, 0) + 1
-        if counts[c] == BOX_CAPACITY:
-            box_seq.append(c)
-            counts[c] = 0
-    fallback["box_sequence"] = box_seq
-    rep = validate_level(fallback, max_states=200_000, time_limit=2.0, greedy_trials=16)
+    if level_id < SHAPED_START_LEVEL:
+        box_seq: List[str] = []
+        counts: Dict[str, int] = {}
+        for s in unlocked_order:
+            c = s["color"]
+            counts[c] = counts.get(c, 0) + 1
+            if counts[c] == BOX_CAPACITY:
+                box_seq.append(c)
+                counts[c] = 0
+        fallback["box_sequence"] = box_seq
+    else:
+        box_seq = []
+        box_shapes: List[str] = []
+        pair_counts: Dict[Tuple[str, str], int] = {}
+        for s in unlocked_order:
+            pair = (s["color"], s.get("shape", "circle"))
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+            if pair_counts[pair] == BOX_CAPACITY:
+                box_seq.append(pair[0])
+                box_shapes.append(pair[1])
+                pair_counts[pair] = 0
+        fallback["box_sequence"] = box_seq
+        fallback["box_shapes"] = box_shapes
+
+    _assert_level_invariants(fallback)
+    rep = validate_level(fallback, max_states=200_000, time_limit=2.0, greedy_trials=20)
+    print(
+        f"WARNING: L{level_id} exhausted all candidates and found no solvable layout; "
+        f"using unlock-order fallback (solvable={rep.solvable}, "
+        f"anti_greedy={rep.anti_greedy_ok}, sol_peak={rep.sol_peak_temp})",
+        file=sys.stderr,
+    )
     return fallback, rep, True
 
 

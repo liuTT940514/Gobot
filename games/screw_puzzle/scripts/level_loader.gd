@@ -66,7 +66,7 @@ func load_level(level_id: int) -> void:
 		board_container.add_child(plank)
 		spawned_planks.append(plank)
 
-	# 2. 实例化螺丝，并记录每颗螺丝要绑定的木板与障碍物字段（兼容旧版无障碍 JSON）
+	# 2. 实例化螺丝，并记录每颗螺丝要绑定的木板与障碍物字段（兼容旧版无障碍/无形状 JSON）
 	var screws_data: Array = data.get("screws", [])
 	var spawned_screws: Array[Screw] = []
 	var screw_bind_planks: Array = []
@@ -80,6 +80,7 @@ func load_level(level_id: int) -> void:
 		screw.plank_index = p_idx
 		screw.position = Vector2(float(s_info.get("x", 360)), float(s_info.get("y", 620)))
 		screw.set_color(str(s_info.get("color", "red")))
+		screw.set_shape(s_info.get("shape", "circle"))
 		if bool(s_info.get("frozen", false)):
 			screw.set_frozen(true, int(s_info.get("thaw_neighbors", 2)))
 		if bool(s_info.get("bomb", false)):
@@ -114,12 +115,17 @@ func load_level(level_id: int) -> void:
 		else:
 			screw.bind_to_planks(static_board, board_container)
 
-	# 4. 初始化箱子队列
+	# 4. 初始化箱子队列（兼容旧版无 box_shapes 的 JSON）
 	var raw_boxes: Array = data.get("box_sequence", [])
 	var typed_boxes: Array[String] = []
 	for b in raw_boxes:
 		typed_boxes.append(str(b))
-	jam_manager.setup_level(typed_boxes, spawned_screws.size())
+	var raw_shapes = data.get("box_shapes", [])
+	var typed_shapes: Array[String] = []
+	if raw_shapes is Array:
+		for sh in raw_shapes:
+			typed_shapes.append(GameConfig.normalize_shape(sh))
+	jam_manager.setup_level(typed_boxes, spawned_screws.size(), typed_shapes)
 
 	# 5. 等待一帧物理空间同步后刷新初始遮挡状态
 	call_deferred("_refresh_occlusion_after_physics")
