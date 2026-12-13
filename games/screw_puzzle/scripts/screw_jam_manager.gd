@@ -1,6 +1,6 @@
 extends Node2D
 class_name ScrewJamManager
-## Screw Jam 核心调度器：顶部工具箱队列 + 底部临时孔位 + 自动归集 + 胜负与广告钩子。
+## Screw Jam 核心调度器：顶部工具箱队列 + 底部临时孔位 + 自动归集 + 障碍物联动 + 胜负与广告钩子。
 
 signal level_completed
 signal level_failed(reason: String)
@@ -15,6 +15,7 @@ var temp_slot_screws: Array = []
 var max_unlocked_slots: int = 5
 var total_screws_in_level: int = 0
 var packed_screws_count: int = 0
+var removal_count: int = 0
 var is_game_over: bool = false
 
 var _level_token: int = 0
@@ -65,6 +66,7 @@ func setup_level(box_color_sequence: Array[String], total_screws: int) -> void:
 	is_game_over = false
 	total_screws_in_level = total_screws
 	packed_screws_count = 0
+	removal_count = 0
 	upcoming_box_colors = box_color_sequence.duplicate()
 	active_toolboxes.clear()
 	for _i in range(2):
@@ -138,10 +140,28 @@ func on_screw_clicked(screw: Screw) -> void:
 		AudioManager.play("blocked")
 		return
 
+	# 障碍物 1：冰冻螺丝不可点击
+	if screw.is_frozen:
+		screw.play_frozen_shake()
+		AudioManager.play("blocked")
+		return
+
+	# 障碍物 2：所属木板处于锁定状态时不可点击
+	if screw.is_plank_locked():
+		screw.play_blocked_shake()
+		AudioManager.play("blocked")
+		return
+
 	var token := _level_token
 	screw.is_pinned = false
 	screw.clear_joints()
 	AudioManager.play("unscrew")
+
+	# 障碍物联动：计数递增、解冻同板邻居、解锁对应木板、推进炸弹倒计时
+	removal_count += 1
+	_on_screw_removed_obstacles(screw)
+	if is_game_over:
+		return
 
 	var target_box_idx := _find_matching_toolbox(screw.screw_color)
 	if target_box_idx != -1:
@@ -159,6 +179,32 @@ func on_screw_clicked(screw: Screw) -> void:
 		_check_fail_condition()
 	else:
 		_check_fail_condition()
+
+func _on_screw_removed_obstacles(removed_screw: Screw) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+
+	# 1. 解冻同木板上的冰冻螺丝
+	if removed_screw.plank_index >= 0:
+		for node in tree.get_nodes_in_group("screws"):
+			if node is Screw and node != removed_screw and node.is_pinned and node.is_frozen:
+				if node.plank_index == removed_screw.plank_index:
+					node.decrement_thaw()
+
+	# 2. 若移除的是钥匙螺丝，解锁对应锁定木板
+	if removed_screw.screw_index >= 0:
+		for node in tree.get_nodes_in_group("planks"):
+			if node is Plank and node.is_locked and node.key_screw_index == removed_screw.screw_index:
+				node.set_locked(false)
+
+	# 3. 推进所有仍在板上的炸弹螺丝倒计时
+	for node in tree.get_nodes_in_group("screws"):
+		if node is Screw and node != removed_screw and node.is_pinned and node.is_bomb:
+			if node.update_bomb_countdown(removal_count):
+				is_game_over = true
+				level_failed.emit("bomb")
+				return
 
 func _find_matching_toolbox(color: String) -> int:
 	for i in range(active_toolboxes.size()):

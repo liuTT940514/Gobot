@@ -1,334 +1,218 @@
 {
   "level_id": 25,
   "box_sequence": [
-    "green",
-    "purple",
-    "green",
+    "blue",
     "blue",
     "red",
-    "blue",
+    "green",
     "red",
-    "purple",
-    "yellow",
-    "yellow",
-    "yellow",
     "green",
     "blue",
     "red",
-    "purple"
+    "green"
   ],
   "planks": [
     {
       "type": "rect_medium",
-      "x": 395,
-      "y": 552,
-      "rot": 20,
+      "x": 388,
+      "y": 609,
+      "rot": -30,
       "layer": 1,
       "color": "#E6A23C"
     },
     {
       "type": "rect_medium",
-      "x": 400,
-      "y": 635,
-      "rot": 30,
+      "x": 368,
+      "y": 625,
+      "rot": 20,
       "layer": 2,
-      "color": "#67C23A"
+      "color": "#67C23A",
+      "locked": true,
+      "key_screw_index": 21
     },
     {
       "type": "rect_medium",
-      "x": 339,
-      "y": 662,
-      "rot": 30,
+      "x": 322,
+      "y": 539,
+      "rot": 0,
       "layer": 3,
       "color": "#409EFF"
     },
     {
       "type": "rect_medium",
-      "x": 360,
-      "y": 717,
-      "rot": -30,
+      "x": 358,
+      "y": 708,
+      "rot": 15,
       "layer": 4,
       "color": "#F56C6C"
-    },
-    {
-      "type": "rect_medium",
-      "x": 331,
-      "y": 603,
-      "rot": -30,
-      "layer": 5,
-      "color": "#909399"
     }
   ],
   "screws": [
     {
-      "x": 312.82,
-      "y": 514.64,
+      "x": 309.56,
+      "y": 653.13,
       "color": "blue",
       "plank_index": 0
     },
     {
-      "x": 340.59,
-      "y": 517.3,
-      "color": "purple",
-      "plank_index": 0
+      "x": 331.01,
+      "y": 652.29,
+      "color": "red",
+      "plank_index": 0,
+      "frozen": true,
+      "thaw_neighbors": 2
     },
     {
-      "x": 361.69,
-      "y": 520.72,
+      "x": 343.49,
+      "y": 613.91,
       "color": "blue",
       "plank_index": 0
     },
     {
-      "x": 371.25,
-      "y": 564.64,
+      "x": 368.58,
+      "y": 621.37,
       "color": "blue",
       "plank_index": 0
     },
     {
-      "x": 388.84,
-      "y": 568.91,
+      "x": 392.7,
+      "y": 605.13,
+      "color": "green",
+      "plank_index": 0
+    },
+    {
+      "x": 408.38,
+      "y": 590.3,
       "color": "red",
       "plank_index": 0
     },
     {
-      "x": 407.21,
-      "y": 568.15,
-      "color": "purple",
+      "x": 432.7,
+      "y": 592.43,
+      "color": "green",
       "plank_index": 0
     },
     {
-      "x": 439.59,
-      "y": 563.97,
-      "color": "red",
-      "plank_index": 0
-    },
-    {
-      "x": 452.15,
-      "y": 579.19,
+      "x": 442.06,
+      "y": 576.63,
       "color": "red",
       "plank_index": 0
     },
     {
-      "x": 471.8,
-      "y": 589.53,
-      "color": "purple",
+      "x": 455.34,
+      "y": 551.64,
+      "color": "green",
       "plank_index": 0
     },
     {
-      "x": 335.75,
-      "y": 578.28,
+      "x": 281.03,
+      "y": 600.8,
       "color": "green",
       "plank_index": 1
     },
     {
-      "x": 336.21,
-      "y": 615.49,
-      "color": "yellow",
-      "plank_index": 1
-    },
-    {
-      "x": 367.06,
-      "y": 594.05,
-      "color": "yellow",
-      "plank_index": 1
-    },
-    {
-      "x": 385.22,
-      "y": 612.61,
-      "color": "yellow",
-      "plank_index": 1
-    },
-    {
-      "x": 402.6,
-      "y": 636.5,
-      "color": "yellow",
-      "plank_index": 1
-    },
-    {
-      "x": 411.36,
-      "y": 647.33,
+      "x": 309.74,
+      "y": 592.09,
       "color": "green",
       "plank_index": 1
     },
     {
-      "x": 440.01,
-      "y": 647.71,
-      "color": "yellow",
+      "x": 320.59,
+      "y": 612.0,
+      "color": "red",
       "plank_index": 1
     },
     {
-      "x": 461.56,
-      "y": 654.38,
-      "color": "yellow",
-      "plank_index": 1
-    },
-    {
-      "x": 485.58,
-      "y": 664.78,
+      "x": 346.81,
+      "y": 624.74,
       "color": "green",
       "plank_index": 1
     },
     {
-      "x": 260.06,
-      "y": 618.73,
-      "color": "yellow",
+      "x": 367.83,
+      "y": 619.62,
+      "color": "red",
+      "plank_index": 1
+    },
+    {
+      "x": 396.45,
+      "y": 614.07,
+      "color": "green",
+      "plank_index": 1
+    },
+    {
+      "x": 406.53,
+      "y": 639.02,
+      "color": "green",
+      "plank_index": 1
+    },
+    {
+      "x": 438.74,
+      "y": 641.17,
+      "color": "red",
+      "plank_index": 1
+    },
+    {
+      "x": 456.25,
+      "y": 636.9,
+      "color": "green",
+      "plank_index": 1,
+      "frozen": true,
+      "thaw_neighbors": 2
+    },
+    {
+      "x": 232.0,
+      "y": 530.0,
+      "color": "blue",
       "plank_index": 2
     },
     {
-      "x": 276.11,
-      "y": 634.93,
+      "x": 256.0,
+      "y": 556.0,
+      "color": "blue",
+      "plank_index": 2
+    },
+    {
+      "x": 279.0,
+      "y": 530.0,
       "color": "red",
       "plank_index": 2
     },
     {
-      "x": 312.23,
-      "y": 630.38,
+      "x": 300.0,
+      "y": 537.0,
       "color": "red",
       "plank_index": 2
     },
     {
-      "x": 332.05,
-      "y": 636.05,
-      "color": "purple",
+      "x": 328.0,
+      "y": 559.0,
+      "color": "blue",
       "plank_index": 2
     },
     {
-      "x": 350.73,
-      "y": 645.68,
+      "x": 345.0,
+      "y": 550.0,
+      "color": "blue",
+      "plank_index": 2
+    },
+    {
+      "x": 369.0,
+      "y": 539.0,
+      "color": "blue",
+      "plank_index": 2
+    },
+    {
+      "x": 385.0,
+      "y": 522.0,
+      "color": "blue",
+      "plank_index": 2
+    },
+    {
+      "x": 409.0,
+      "y": 545.0,
       "color": "red",
       "plank_index": 2
-    },
-    {
-      "x": 354.15,
-      "y": 685.76,
-      "color": "purple",
-      "plank_index": 2
-    },
-    {
-      "x": 385.34,
-      "y": 673.74,
-      "color": "yellow",
-      "plank_index": 2
-    },
-    {
-      "x": 392.33,
-      "y": 691.63,
-      "color": "purple",
-      "plank_index": 2
-    },
-    {
-      "x": 422.44,
-      "y": 697.47,
-      "color": "yellow",
-      "plank_index": 2
-    },
-    {
-      "x": 280.06,
-      "y": 758.54,
-      "color": "red",
-      "plank_index": 3
-    },
-    {
-      "x": 305.78,
-      "y": 769.09,
-      "color": "blue",
-      "plank_index": 3
-    },
-    {
-      "x": 312.53,
-      "y": 724.78,
-      "color": "blue",
-      "plank_index": 3
-    },
-    {
-      "x": 332.58,
-      "y": 715.51,
-      "color": "blue",
-      "plank_index": 3
-    },
-    {
-      "x": 346.54,
-      "y": 701.68,
-      "color": "red",
-      "plank_index": 3
-    },
-    {
-      "x": 372.15,
-      "y": 688.05,
-      "color": "blue",
-      "plank_index": 3
-    },
-    {
-      "x": 385.64,
-      "y": 681.41,
-      "color": "blue",
-      "plank_index": 3
-    },
-    {
-      "x": 430.72,
-      "y": 693.49,
-      "color": "red",
-      "plank_index": 3
-    },
-    {
-      "x": 444.44,
-      "y": 683.26,
-      "color": "blue",
-      "plank_index": 3
-    },
-    {
-      "x": 259.29,
-      "y": 654.79,
-      "color": "green",
-      "plank_index": 4
-    },
-    {
-      "x": 272.57,
-      "y": 629.8,
-      "color": "green",
-      "plank_index": 4
-    },
-    {
-      "x": 294.8,
-      "y": 634.29,
-      "color": "purple",
-      "plank_index": 4
-    },
-    {
-      "x": 309.35,
-      "y": 615.5,
-      "color": "green",
-      "plank_index": 4
-    },
-    {
-      "x": 330.2,
-      "y": 589.61,
-      "color": "green",
-      "plank_index": 4
-    },
-    {
-      "x": 349.92,
-      "y": 589.77,
-      "color": "green",
-      "plank_index": 4
-    },
-    {
-      "x": 365.11,
-      "y": 574.07,
-      "color": "purple",
-      "plank_index": 4
-    },
-    {
-      "x": 394.12,
-      "y": 572.33,
-      "color": "purple",
-      "plank_index": 4
-    },
-    {
-      "x": 410.94,
-      "y": 561.46,
-      "color": "green",
-      "plank_index": 4
     }
   ]
 }

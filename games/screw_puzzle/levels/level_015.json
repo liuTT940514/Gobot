@@ -1,185 +1,113 @@
 {
   "level_id": 15,
   "box_sequence": [
-    "blue",
-    "green",
+    "red",
     "red",
     "blue",
-    "green",
-    "yellow",
-    "yellow",
-    "red"
+    "blue"
   ],
   "planks": [
     {
       "type": "rect_medium",
-      "x": 373,
-      "y": 604,
+      "x": 344,
+      "y": 672,
       "rot": -30,
       "layer": 1,
       "color": "#E6A23C"
     },
     {
       "type": "rect_medium",
-      "x": 395,
-      "y": 645,
-      "rot": -30,
+      "x": 325,
+      "y": 652,
+      "rot": 0,
       "layer": 2,
       "color": "#67C23A"
     },
     {
       "type": "rect_medium",
-      "x": 337,
-      "y": 521,
-      "rot": 15,
+      "x": 399,
+      "y": 558,
+      "rot": -20,
       "layer": 3,
       "color": "#409EFF"
     }
   ],
   "screws": [
     {
-      "x": 294.06,
-      "y": 647.27,
-      "color": "red",
+      "x": 260.92,
+      "y": 706.11,
+      "color": "blue",
+      "plank_index": 0,
+      "frozen": true,
+      "thaw_neighbors": 2
+    },
+    {
+      "x": 302.04,
+      "y": 719.32,
+      "color": "blue",
       "plank_index": 0
     },
     {
-      "x": 319.01,
-      "y": 652.49,
-      "color": "yellow",
+      "x": 339.38,
+      "y": 691.99,
+      "color": "blue",
       "plank_index": 0
     },
     {
-      "x": 327.83,
-      "y": 627.77,
-      "color": "yellow",
+      "x": 360.32,
+      "y": 660.27,
+      "color": "blue",
       "plank_index": 0
     },
     {
-      "x": 354.35,
-      "y": 621.7,
-      "color": "yellow",
+      "x": 388.57,
+      "y": 653.2,
+      "color": "blue",
       "plank_index": 0
     },
     {
-      "x": 381.6,
-      "y": 612.89,
-      "color": "yellow",
+      "x": 412.94,
+      "y": 611.41,
+      "color": "blue",
       "plank_index": 0
     },
     {
-      "x": 396.38,
-      "y": 590.5,
-      "color": "yellow",
-      "plank_index": 0
-    },
-    {
-      "x": 420.8,
-      "y": 586.79,
-      "color": "red",
-      "plank_index": 0
-    },
-    {
-      "x": 436.76,
-      "y": 576.43,
-      "color": "yellow",
-      "plank_index": 0
-    },
-    {
-      "x": 438.34,
-      "y": 543.18,
-      "color": "red",
-      "plank_index": 0
-    },
-    {
-      "x": 316.06,
-      "y": 688.27,
+      "x": 235.0,
+      "y": 656.0,
       "color": "red",
       "plank_index": 1
     },
     {
-      "x": 342.34,
-      "y": 685.79,
+      "x": 267.0,
+      "y": 646.0,
       "color": "red",
       "plank_index": 1
     },
     {
-      "x": 353.39,
-      "y": 660.94,
-      "color": "blue",
-      "plank_index": 1
-    },
-    {
-      "x": 374.64,
-      "y": 641.74,
-      "color": "blue",
-      "plank_index": 1
-    },
-    {
-      "x": 389.46,
-      "y": 627.41,
-      "color": "green",
-      "plank_index": 1
-    },
-    {
-      "x": 414.28,
-      "y": 630.4,
+      "x": 304.0,
+      "y": 643.0,
       "color": "red",
       "plank_index": 1
     },
     {
-      "x": 438.11,
-      "y": 631.66,
-      "color": "green",
+      "x": 348.0,
+      "y": 649.0,
+      "color": "red",
       "plank_index": 1
     },
     {
-      "x": 450.19,
-      "y": 616.6,
-      "color": "blue",
+      "x": 373.0,
+      "y": 662.0,
+      "color": "red",
       "plank_index": 1
     },
     {
-      "x": 459.25,
-      "y": 588.28,
-      "color": "green",
-      "plank_index": 1
-    },
-    {
-      "x": 248.25,
-      "y": 504.47,
-      "color": "blue",
-      "plank_index": 2
-    },
-    {
-      "x": 282.7,
-      "y": 518.87,
-      "color": "blue",
-      "plank_index": 2
-    },
-    {
-      "x": 316.08,
-      "y": 510.22,
-      "color": "blue",
-      "plank_index": 2
-    },
-    {
-      "x": 351.96,
-      "y": 511.55,
-      "color": "green",
-      "plank_index": 2
-    },
-    {
-      "x": 385.47,
-      "y": 552.62,
-      "color": "green",
-      "plank_index": 2
-    },
-    {
-      "x": 426.66,
-      "y": 526.39,
-      "color": "green",
-      "plank_index": 2
+      "x": 415.0,
+      "y": 643.0,
+      "color": "red",
+      "plank_index": 1,
+      "frozen": true,
+      "thaw_neighbors": 2
     }
   ]
 }

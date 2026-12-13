@@ -1,6 +1,6 @@
 extends Node2D
 class_name LevelLoader
-## 关卡 JSON 动态加载器：实例化木板与螺丝、建立 joint、初始化箱子队列。
+## 关卡 JSON 动态加载器：实例化木板与螺丝、建立 joint、配置障碍物、初始化箱子队列。
 
 @export var plank_scene: PackedScene
 @export var screw_scene: PackedScene
@@ -60,25 +60,39 @@ func load_level(level_id: int) -> void:
 		plank.apply_layer_physics(int(p_info.get("layer", 1)))
 		if p_info.has("color"):
 			plank.set_plank_color(Color(str(p_info["color"])))
+		plank.key_screw_index = int(p_info.get("key_screw_index", -1))
+		plank.set_locked(bool(p_info.get("locked", false)))
 		board_container.add_child(plank)
 		spawned_planks.append(plank)
 
-	# 2. 实例化螺丝，并记录每颗螺丝要绑定的木板（关卡数据显式给出）
+	# 2. 实例化螺丝，并记录每颗螺丝要绑定的木板与障碍物字段（兼容旧版无障碍 JSON）
 	var screws_data: Array = data.get("screws", [])
 	var spawned_screws: Array[Screw] = []
 	var screw_bind_planks: Array = []
-	for s_info in screws_data:
+	for i in range(screws_data.size()):
+		var s_info = screws_data[i]
 		var screw := screw_scene.instantiate() as Screw
 		if screw == null:
 			continue
+		screw.screw_index = i
+		var p_idx := int(s_info.get("plank_index", -1))
+		screw.plank_index = p_idx
 		screw.position = Vector2(float(s_info.get("x", 360)), float(s_info.get("y", 620)))
 		screw.set_color(str(s_info.get("color", "red")))
+		if bool(s_info.get("frozen", false)):
+			screw.set_frozen(true, int(s_info.get("thaw_neighbors", 2)))
+		if bool(s_info.get("bomb", false)):
+			screw.set_bomb(true, int(s_info.get("fuse", 5)), 0)
 		screw.clicked.connect(jam_manager.on_screw_clicked)
 		board_container.add_child(screw)
 		spawned_screws.append(screw)
-		var p_idx := int(s_info.get("plank_index", -1))
 		var target_plank: Plank = spawned_planks[p_idx] if (p_idx >= 0 and p_idx < spawned_planks.size()) else null
 		screw_bind_planks.append(target_plank)
+
+	# 标记锁定木板对应的钥匙螺丝
+	for plank in spawned_planks:
+		if plank.is_locked and plank.key_screw_index >= 0 and plank.key_screw_index < spawned_screws.size():
+			spawned_screws[plank.key_screw_index].set_key_screw(true)
 
 	# 3. 建立 PinJoint2D：优先用显式木板引用，缺失时才回退到点查询
 	for i in range(spawned_screws.size()):
@@ -95,6 +109,20 @@ func load_level(level_id: int) -> void:
 	for b in raw_boxes:
 		typed_boxes.append(str(b))
 	jam_manager.setup_level(typed_boxes, spawned_screws.size())
+
+	# 5. 等待一帧物理空间同步后刷新初始遮挡状态
+	call_deferred("_refresh_occlusion_after_physics")
+
+func _refresh_occlusion_after_physics() -> void:
+	if not is_inside_tree():
+		return
+	await get_tree().physics_frame
+	refresh_occlusion()
+
+func refresh_occlusion() -> void:
+	var tree := get_tree()
+	if tree != null:
+		tree.call_group("screws", "refresh_occlusion")
 
 func _clear_current_board() -> void:
 	for child in board_container.get_children():

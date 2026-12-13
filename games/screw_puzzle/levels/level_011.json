@@ -1,90 +1,103 @@
 {
   "level_id": 11,
   "box_sequence": [
-    "red",
     "blue",
-    "green"
+    "blue",
+    "red",
+    "red"
   ],
   "planks": [
     {
       "type": "rect_medium",
-      "x": 352,
-      "y": 683,
-      "rot": 30,
+      "x": 348,
+      "y": 670,
+      "rot": -30,
       "layer": 1,
       "color": "#E6A23C"
     },
     {
       "type": "rect_medium",
-      "x": 370,
-      "y": 601,
-      "rot": -30,
+      "x": 355,
+      "y": 620,
+      "rot": 30,
       "layer": 2,
       "color": "#67C23A"
-    },
-    {
-      "type": "rect_medium",
-      "x": 387,
-      "y": 634,
-      "rot": -30,
-      "layer": 3,
-      "color": "#409EFF"
     }
   ],
   "screws": [
     {
-      "x": 274.16,
-      "y": 643.83,
-      "color": "green",
+      "x": 272.06,
+      "y": 718.46,
+      "color": "red",
       "plank_index": 0
     },
     {
-      "x": 355.6,
-      "y": 682.77,
-      "color": "green",
+      "x": 304.47,
+      "y": 698.6,
+      "color": "red",
       "plank_index": 0
     },
     {
-      "x": 425.44,
-      "y": 735.79,
-      "color": "green",
+      "x": 335.08,
+      "y": 693.62,
+      "color": "red",
       "plank_index": 0
     },
     {
-      "x": 287.56,
-      "y": 638.21,
+      "x": 355.99,
+      "y": 653.84,
+      "color": "red",
+      "plank_index": 0
+    },
+    {
+      "x": 394.6,
+      "y": 632.71,
+      "color": "red",
+      "plank_index": 0
+    },
+    {
+      "x": 430.44,
+      "y": 632.79,
+      "color": "red",
+      "plank_index": 0
+    },
+    {
+      "x": 283.06,
+      "y": 564.61,
       "color": "blue",
       "plank_index": 1
     },
     {
-      "x": 366.7,
-      "y": 583.28,
+      "x": 315.6,
+      "y": 582.24,
       "color": "blue",
       "plank_index": 1
     },
     {
-      "x": 439.44,
-      "y": 541.28,
+      "x": 340.58,
+      "y": 598.97,
       "color": "blue",
       "plank_index": 1
     },
     {
-      "x": 308.56,
-      "y": 678.13,
-      "color": "red",
-      "plank_index": 2
+      "x": 362.45,
+      "y": 645.09,
+      "color": "blue",
+      "plank_index": 1
     },
     {
-      "x": 397.83,
-      "y": 642.76,
-      "color": "red",
-      "plank_index": 2
+      "x": 404.9,
+      "y": 639.57,
+      "color": "blue",
+      "plank_index": 1
     },
     {
-      "x": 464.94,
-      "y": 589.0,
-      "color": "red",
-      "plank_index": 2
+      "x": 426.98,
+      "y": 667.33,
+      "color": "blue",
+      "plank_index": 1,
+      "frozen": true,
+      "thaw_neighbors": 2
     }
   ]
 }
