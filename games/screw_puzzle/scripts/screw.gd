@@ -1,6 +1,7 @@
+# games/screw_puzzle/scripts/screw.gd
 extends Area2D
 class_name Screw
-## 螺丝：点击拧出、遮挡防呆、PinJoint2D 绑定、飞行动画，以及冰冻/钥匙/炸弹障碍表现。
+## 螺丝：点击拧出、遮挡防呆、PinJoint2D 绑定、飞行动画，以及冰冻/钥匙/炸弹/绳索/百叶窗障碍表现。
 ## 颜色从 GameConfig 读取（Autoload），避免与 ScrewJamManager 形成 class_name 循环引用。
 
 signal clicked(screw: Screw)
@@ -30,6 +31,16 @@ var spawn_removal_count: int = 0
 var _bomb_remaining: int = 5
 var _pulse_time: float = 0.0
 
+# 绳索机制（一拉二）
+var rope_partner_index: int = -1
+var rope_partner: Screw = null
+var _rope_line: Line2D = null
+
+# 百叶窗机制（每步开合交替）
+var is_shutter: bool = false
+var shutter_phase: int = 0
+var _shutter_open: bool = true
+
 var _base_x: float = 0.0
 var _shake_tween: Tween = null
 
@@ -47,15 +58,20 @@ func _ready() -> void:
 	_update_visual_state()
 	queue_redraw()
 
+func _exit_tree() -> void:
+	_clear_rope_line()
+
 func _process(delta: float) -> void:
 	if is_bomb and is_pinned and not in_temp_slot:
 		_pulse_time += delta
 		var wave := 0.5 + 0.5 * sin(_pulse_time * 7.0)
 		var pulse_color := Color(1.0, 0.35 + 0.45 * wave, 0.35 + 0.45 * wave, 1.0)
-		if is_occluded:
+		if is_occluded or (is_shutter and not _shutter_open):
 			modulate = Color(pulse_color.r * 0.55, pulse_color.g * 0.55, pulse_color.b * 0.55, 0.75)
 		else:
 			modulate = pulse_color
+
+	_update_rope_line()
 
 func _draw() -> void:
 	# 程序化绘制螺丝帽：底盘 + 高光 + 十字槽，零外部贴图
@@ -66,6 +82,10 @@ func _draw() -> void:
 	var slot_color := base.darkened(0.55)
 	draw_line(Vector2(-screw_radius * 0.45, 0), Vector2(screw_radius * 0.45, 0), slot_color, 3.0)
 	draw_line(Vector2(0, -screw_radius * 0.45), Vector2(0, screw_radius * 0.45), slot_color, 3.0)
+
+	# 绳索锚点标识：暖棕绳结外圈
+	if has_active_rope() and is_pinned:
+		draw_arc(Vector2.ZERO, screw_radius + 1.5, 0.0, TAU, 24, Color(0.86, 0.65, 0.32, 0.95), 2.5)
 
 	# 钥匙螺丝：金色外环标识
 	if is_key_screw and is_pinned:
@@ -81,6 +101,19 @@ func _draw() -> void:
 	if is_bomb and is_pinned:
 		draw_arc(Vector2.ZERO, screw_radius + 2.5, 0.0, TAU, 24, Color(1.0, 0.2, 0.15, 0.95), 3.0)
 		_draw_badge_number(str(maxi(0, _bomb_remaining)), Color(1.0, 0.95, 0.2, 1.0))
+
+	# 百叶窗螺丝：开启时显示亮金属框，关闭时绘制深灰百叶遮罩
+	if is_shutter and is_pinned:
+		if _shutter_open:
+			draw_arc(Vector2.ZERO, screw_radius + 2.5, -0.6, 0.6, 10, Color(0.85, 0.95, 1.0, 0.95), 3.0)
+			draw_arc(Vector2.ZERO, screw_radius + 2.5, PI - 0.6, PI + 0.6, 10, Color(0.85, 0.95, 1.0, 0.95), 3.0)
+		else:
+			draw_circle(Vector2.ZERO, screw_radius, Color(0.16, 0.18, 0.22, 0.82))
+			var slat_color := Color(0.55, 0.60, 0.68, 0.95)
+			for offset_y in [-9.0, -3.0, 3.0, 9.0]:
+				var half_w := sqrt(maxf(0.0, screw_radius * screw_radius - offset_y * offset_y)) * 0.88
+				draw_line(Vector2(-half_w, offset_y), Vector2(half_w, offset_y), slat_color, 2.5)
+			draw_arc(Vector2.ZERO, screw_radius + 2.0, 0.0, TAU, 24, Color(0.45, 0.50, 0.58, 0.95), 2.5)
 
 func _draw_badge_number(text: String, text_color: Color) -> void:
 	var font := ThemeDB.fallback_font
@@ -144,12 +177,74 @@ func update_bomb_countdown(current_removals: int) -> bool:
 	queue_redraw()
 	return elapsed >= bomb_fuse
 
+func set_rope_partner(partner: Screw, partner_idx: int, rope_parent: Node2D = null) -> void:
+	rope_partner = partner
+	rope_partner_index = partner_idx
+	_clear_rope_line()
+	# 每对绳索只由索引较小的一端创建 Line2D，避免重复绘制
+	if partner != null and screw_index >= 0 and screw_index < partner_idx and rope_parent != null:
+		_rope_line = Line2D.new()
+		_rope_line.width = 5.0
+		_rope_line.default_color = Color(0.86, 0.65, 0.32, 0.92)
+		_rope_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		_rope_line.end_cap_mode = Line2D.LINE_CAP_ROUND
+		_rope_line.z_index = 58
+		rope_parent.add_child(_rope_line)
+		_update_rope_line()
+	queue_redraw()
+
+func has_active_rope() -> bool:
+	return rope_partner != null and is_instance_valid(rope_partner) and rope_partner.is_pinned and not rope_partner.in_temp_slot
+
+func _update_rope_line() -> void:
+	if _rope_line == null or not is_instance_valid(_rope_line):
+		return
+	if not is_pinned or in_temp_slot or not has_active_rope():
+		_clear_rope_line()
+		return
+	var parent_node := _rope_line.get_parent() as Node2D
+	if parent_node == null:
+		return
+	_rope_line.points = PackedVector2Array([
+		parent_node.to_local(global_position),
+		parent_node.to_local(rope_partner.global_position),
+	])
+
+func _clear_rope_line() -> void:
+	if _rope_line != null and is_instance_valid(_rope_line):
+		_rope_line.queue_free()
+	_rope_line = null
+
+func set_shutter(enabled: bool, phase: int = 0, current_removals: int = 0) -> void:
+	is_shutter = enabled
+	shutter_phase = phase & 1
+	_shutter_open = is_shutter_open(current_removals)
+	_update_visual_state()
+	queue_redraw()
+
+func is_shutter_open(current_removals: int) -> bool:
+	if not is_shutter:
+		return true
+	return ((current_removals + shutter_phase) % 2) == 0
+
+func update_shutter_state(current_removals: int) -> void:
+	if not is_shutter or not is_pinned or in_temp_slot:
+		return
+	var now_open := is_shutter_open(current_removals)
+	if now_open != _shutter_open:
+		_shutter_open = now_open
+		_update_visual_state()
+		queue_redraw()
+
 func is_plank_locked() -> bool:
 	return bound_plank != null and is_instance_valid(bound_plank) and bound_plank.is_locked
 
 func _update_visual_state() -> void:
 	if not is_pinned or in_temp_slot:
 		modulate = Color(1.0, 1.0, 1.0, 1.0)
+		return
+	if is_shutter and not _shutter_open:
+		modulate = Color(0.58, 0.62, 0.68, 0.92)
 		return
 	if is_occluded:
 		if is_frozen:
@@ -245,15 +340,18 @@ func clear_joints() -> void:
 		if is_instance_valid(plank):
 			plank.unregister_screw()
 	_registered_planks.clear()
+	_clear_rope_line()
 
 ## 拧下后飞向工具箱或临时孔位
 func fly_to_position(target_global_pos: Vector2) -> void:
 	if _shake_tween != null and _shake_tween.is_valid():
 		_shake_tween.kill()
 		_shake_tween = null
+	_clear_rope_line()
 	is_occluded = false
 	is_frozen = false
 	is_bomb = false
+	is_shutter = false
 	modulate = Color(1.0, 1.0, 1.0, 1.0)
 	queue_redraw()
 	z_index = 100

@@ -3,6 +3,14 @@
 # -*- coding: utf-8 -*-
 """Standalone solver and anti-greedy validator for Screw Jam level JSONs.
 
+Supports all mechanics with exact runtime parity:
+  - Geometric plank occlusion
+  - Frozen screws (same-plank neighbor thaw)
+  - Locked planks (key screw unlock)
+  - Bomb screws (removal_count countdown)
+  - Rope pairs (one-drags-two, partner forced regardless of occlusion/ice/lock/shutter)
+  - Shutter screws (open/closed alternating on (removal_count + shutter_phase) % 2 == 0)
+
 Usage:
     python tools/validate_levels.py [levels_dir]
 
@@ -58,6 +66,12 @@ class LevelModel:
     plank_key_screw: Tuple[int, ...]
     # Bomb screws: tuple of (screw_idx, fuse)
     bomb_screws: Tuple[Tuple[int, int], ...]
+    # Rope partner index per screw (-1 if unroped)
+    screw_rope: Tuple[int, ...]
+    # Shutter screws: tuple of (screw_idx, phase)
+    shutter_screws: Tuple[Tuple[int, int], ...]
+    # Shutter phase per screw (-1 if not shutter, else 0 or 1)
+    screw_shutter_phase: Tuple[int, ...]
     # Number of screws that each screw's plank occludes (heuristic aid)
     plank_occluded_count: Tuple[int, ...]
 
@@ -117,6 +131,14 @@ def check_schema(level: dict) -> Tuple[bool, str]:
             return False, f"frozen screw {idx} has thaw_neighbors < 1"
         if s.get("bomb") and int(s.get("fuse", 0)) < 3:
             return False, f"bomb screw {idx} has fuse < 3"
+        if "rope" in s and s["rope"] is not None:
+            partner = s["rope"]
+            if not isinstance(partner, int) or not (0 <= partner < num_screws) or partner == idx:
+                return False, f"screw {idx} has invalid rope partner={partner}"
+            if screws[partner].get("rope") != idx:
+                return False, f"screw {idx} rope link to {partner} is not symmetric"
+        if "shutter_phase" in s and s["shutter_phase"] not in (0, 1):
+            return False, f"screw {idx} has invalid shutter_phase={s['shutter_phase']}"
 
     box_counts: Dict[str, int] = {}
     for c in box_seq:
@@ -183,6 +205,9 @@ def compile_level(level: dict) -> LevelModel:
     frozen_pos = [-1] * num_screws
     plank_frozen_positions: List[List[int]] = [[] for _ in range(num_planks)]
     bomb_screws: List[Tuple[int, int]] = []
+    screw_rope = [-1] * num_screws
+    shutter_screws: List[Tuple[int, int]] = []
+    screw_shutter_phase = [-1] * num_screws
 
     for i, s in enumerate(screws):
         p_idx = int(s["plank_index"])
@@ -203,6 +228,22 @@ def compile_level(level: dict) -> LevelModel:
         if s.get("bomb"):
             fuse = max(3, int(s.get("fuse", 5)))
             bomb_screws.append((i, fuse))
+
+        if "rope" in s and s["rope"] is not None:
+            partner = int(s["rope"])
+            if not (0 <= partner < num_screws) or partner == i:
+                raise ValueError(f"Invalid rope partner {partner} on screw {i}")
+            screw_rope[i] = partner
+
+        if s.get("shutter"):
+            phase = int(s.get("shutter_phase", 0)) & 1
+            shutter_screws.append((i, phase))
+            screw_shutter_phase[i] = phase
+
+    # Validate rope symmetry strictly.
+    for i, partner in enumerate(screw_rope):
+        if partner >= 0 and screw_rope[partner] != i:
+            raise ValueError(f"Asymmetric rope link: screw {i} -> {partner}, but {partner} -> {screw_rope[partner]}")
 
     plank_key_screw = [-1] * num_planks
     for p_idx, p in enumerate(planks):
@@ -240,6 +281,9 @@ def compile_level(level: dict) -> LevelModel:
         plank_frozen_positions=tuple(tuple(v) for v in plank_frozen_positions),
         plank_key_screw=tuple(plank_key_screw),
         bomb_screws=tuple(bomb_screws),
+        screw_rope=tuple(screw_rope),
+        shutter_screws=tuple(shutter_screws),
+        screw_shutter_phase=tuple(screw_shutter_phase),
         plank_occluded_count=tuple(plank_occluded_count),
     )
 
@@ -258,6 +302,7 @@ def _get_clickable_screws(
     model: LevelModel,
     pinned_mask: int,
     thaw_state: Tuple[int, ...],
+    removal_count: int,
 ) -> List[int]:
     """Return all currently clickable screw indices under exact runtime rules."""
     clickable: List[int] = []
@@ -265,6 +310,7 @@ def _get_clickable_screws(
     key_screws = model.plank_key_screw
     occluders = model.occluders
     frozen_pos = model.frozen_pos
+    shutter_phase = model.screw_shutter_phase
 
     for i in range(model.num_screws):
         if not (pinned_mask & (1 << i)):
@@ -275,6 +321,9 @@ def _get_clickable_screws(
         p_idx = model.screw_plank[i]
         key_idx = key_screws[p_idx]
         if key_idx >= 0 and (pinned_mask & (1 << key_idx)):
+            continue
+        s_phase = shutter_phase[i]
+        if s_phase >= 0 and ((removal_count + s_phase) % 2) != 0:
             continue
         # Geometrically occluded if any higher-layer covering plank still has >=1 pinned screw.
         blocked = False
@@ -287,49 +336,17 @@ def _get_clickable_screws(
     return clickable
 
 
-def _step_state(
+def _route_single_screw(
     model: LevelModel,
-    pinned_mask: int,
-    thaw_state: Tuple[int, ...],
-    boxes: Tuple[Tuple[int, int], ...],
+    s_color: int,
+    box_list: List[Tuple[int, int]],
     q_idx: int,
-    temp_slots: Tuple[int, ...],
-    removal_count: int,
-    screw_idx: int,
-) -> Optional[Tuple[int, Tuple[int, ...], Tuple[Tuple[int, int], ...], int, Tuple[int, ...], int, int]]:
-    """Apply clicking screw_idx.
+    temp_list: List[int],
+) -> Optional[Tuple[int, int]]:
+    """Route one screw color into active boxes or temp slots, then run box-replace & auto-collect.
 
-    Returns (new_pinned, new_thaw, new_boxes, new_q_idx, new_temp, new_removals, peak_temp_step)
-    or None if the move causes a failure (bomb exploded or temp slots overflow).
+    Mutates box_list and temp_list in place. Returns (new_q_idx, peak_temp_this_screw) or None on overflow.
     """
-    new_pinned = pinned_mask & ~(1 << screw_idx)
-    new_removals = removal_count + 1
-
-    # 1. Thaw frozen screws on the same plank.
-    p_idx = model.screw_plank[screw_idx]
-    f_positions = model.plank_frozen_positions[p_idx]
-    if f_positions:
-        thaw_list = list(thaw_state)
-        for f_pos in f_positions:
-            f_screw = model.frozen_screws[f_pos][0]
-            if (new_pinned & (1 << f_screw)) and thaw_list[f_pos] > 0:
-                thaw_list[f_pos] -= 1
-        new_thaw = tuple(thaw_list)
-    else:
-        new_thaw = thaw_state
-
-    # 2. Unlock is automatic: a plank's lock checks whether key_screw_index is still in new_pinned.
-
-    # 3. Bomb check: any still-pinned bomb screw with removal_count >= fuse explodes.
-    for b_idx, fuse in model.bomb_screws:
-        if (new_pinned & (1 << b_idx)) and new_removals >= fuse:
-            return None
-
-    # 4. Route the clicked screw to an active box or temp slot.
-    s_color = model.screw_color[screw_idx]
-    box_list = list(boxes)
-    temp_list = list(temp_slots)
-
     best_box = -1
     best_cnt = -1
     for bi, (bc, cnt) in enumerate(box_list):
@@ -347,10 +364,9 @@ def _step_state(
 
     peak_step = len(temp_list)
 
-    # 5. Box replacement + auto-collect loop until fixed point.
+    # Box replacement + auto-collect loop until fixed point.
     while True:
         changed = False
-        # Replace any completed boxes (count == 3).
         for bi in range(len(box_list) - 1, -1, -1):
             if box_list[bi][1] >= BOX_CAPACITY:
                 if q_idx < len(model.box_sequence):
@@ -360,9 +376,7 @@ def _step_state(
                     box_list.pop(bi)
                 changed = True
 
-        # Auto-collect matching screws from temp slots into active boxes.
         if temp_list and box_list:
-            # Prefer filling the matching box with highest current count.
             for ti in range(len(temp_list)):
                 tc = temp_list[ti]
                 target_bi = -1
@@ -380,6 +394,69 @@ def _step_state(
 
         if not changed:
             break
+
+    return q_idx, peak_step
+
+
+def _step_state(
+    model: LevelModel,
+    pinned_mask: int,
+    thaw_state: Tuple[int, ...],
+    boxes: Tuple[Tuple[int, int], ...],
+    q_idx: int,
+    temp_slots: Tuple[int, ...],
+    removal_count: int,
+    screw_idx: int,
+) -> Optional[Tuple[int, Tuple[int, ...], Tuple[Tuple[int, int], ...], int, Tuple[int, ...], int, int]]:
+    """Apply clicking screw_idx (and its rope partner, if any, in the same action).
+
+    Returns (new_pinned, new_thaw, new_boxes, new_q_idx, new_temp, new_removals, peak_temp_step)
+    or None if the move causes a failure (bomb exploded or temp slots overflow).
+    """
+    partner_idx = model.screw_rope[screw_idx]
+    removed: List[int] = [screw_idx]
+    if partner_idx >= 0 and (pinned_mask & (1 << partner_idx)):
+        removed.append(partner_idx)
+
+    new_pinned = pinned_mask
+    for r_idx in removed:
+        new_pinned &= ~(1 << r_idx)
+
+    new_removals = removal_count + len(removed)
+
+    # 1. Thaw frozen screws on each removed screw's plank (excluding both removed screws).
+    thaw_list: Optional[List[int]] = None
+    for r_idx in removed:
+        p_idx = model.screw_plank[r_idx]
+        f_positions = model.plank_frozen_positions[p_idx]
+        if f_positions:
+            if thaw_list is None:
+                thaw_list = list(thaw_state)
+            for f_pos in f_positions:
+                f_screw = model.frozen_screws[f_pos][0]
+                if (new_pinned & (1 << f_screw)) and thaw_list[f_pos] > 0:
+                    thaw_list[f_pos] -= 1
+    new_thaw = tuple(thaw_list) if thaw_list is not None else thaw_state
+
+    # 2. Unlock is automatic: a plank's lock checks whether key_screw_index is still in new_pinned.
+
+    # 3. Bomb check: any still-pinned bomb screw with new_removals >= fuse explodes.
+    for b_idx, fuse in model.bomb_screws:
+        if (new_pinned & (1 << b_idx)) and new_removals >= fuse:
+            return None
+
+    # 4. Route each removed screw sequentially (matches runtime order).
+    box_list = list(boxes)
+    temp_list = list(temp_slots)
+    peak_step = len(temp_list)
+
+    for r_idx in removed:
+        routed = _route_single_screw(model, model.screw_color[r_idx], box_list, q_idx, temp_list)
+        if routed is None:
+            return None
+        q_idx, step_peak = routed
+        if step_peak > peak_step:
+            peak_step = step_peak
 
     box_list.sort()
     temp_list.sort()
@@ -412,7 +489,6 @@ def solve_level(
     states_visited = 0
     deadline = t0 + time_limit
 
-    # Precompute next-appearance lookup for heuristic move ordering.
     box_seq = model.box_sequence
     seq_len = len(box_seq)
 
@@ -422,7 +498,6 @@ def solve_level(
                 return k - q_idx
         return seq_len + 1
 
-    # Map screw_idx -> True if it is a key screw for any locked plank.
     is_key_screw = [False] * model.num_screws
     for k_idx in model.plank_key_screw:
         if k_idx >= 0:
@@ -447,28 +522,39 @@ def solve_level(
         if states_visited >= max_states or time.perf_counter() > deadline:
             return None
 
+        # removal_count == num_screws - popcount(pinned_mask), so pinned_mask uniquely determines it.
         state_key = (pinned_mask, thaw_state, boxes, q_idx, temp_slots)
         if state_key in visited:
             return None
         visited.add(state_key)
         states_visited += 1
 
-        clickable = _get_clickable_screws(model, pinned_mask, thaw_state)
+        clickable = _get_clickable_screws(model, pinned_mask, thaw_state, removal_count)
         if not clickable:
             return None
 
-        # Quick bomb urgency check: if any pinned bomb has fuse == removal_count + 1,
-        # we MUST click it right now (if multiple, impossible).
+        # Bomb urgency pruning (rope-aware):
+        # Any pinned bomb with fuse <= removal_count + 1 MUST be removed on this step.
         urgent_bombs = [
             b_idx for b_idx, fuse in model.bomb_screws
             if (pinned_mask & (1 << b_idx)) and (removal_count + 1 >= fuse)
         ]
-        if len(urgent_bombs) > 1:
+        if len(urgent_bombs) > 2:
             return None
-        if len(urgent_bombs) == 1:
-            if urgent_bombs[0] not in clickable:
+        if len(urgent_bombs) == 2:
+            if model.screw_rope[urgent_bombs[0]] != urgent_bombs[1]:
                 return None
-            clickable = urgent_bombs
+            clickable = [s for s in clickable if s in urgent_bombs]
+            if not clickable:
+                return None
+        elif len(urgent_bombs) == 1:
+            b = urgent_bombs[0]
+            allowed = {b}
+            if model.screw_rope[b] >= 0:
+                allowed.add(model.screw_rope[b])
+            clickable = [s for s in clickable if s in allowed]
+            if not clickable:
+                return None
 
         # Heuristic move ordering: higher score tried first.
         active_color_max_cnt: Dict[int, int] = {}
@@ -481,12 +567,18 @@ def solve_level(
             c = model.screw_color[s_idx]
             score = 0
             if c in active_color_max_cnt:
-                # Direct box match: strongly preferred, especially completing a box (cnt==2).
                 score += 1000 + active_color_max_cnt[c] * 120
             else:
-                # Going to temp slot: prefer colors needed soonest in box_sequence.
                 dist = next_color_dist(c, q_idx)
                 score += max(0, 200 - dist * 20)
+
+            partner = model.screw_rope[s_idx]
+            if partner >= 0 and (pinned_mask & (1 << partner)):
+                pc = model.screw_color[partner]
+                if pc in active_color_max_cnt:
+                    score += 400
+                else:
+                    score -= 120
 
             if s_idx in bomb_fuse_by_screw:
                 slack = bomb_fuse_by_screw[s_idx] - removal_count
@@ -496,7 +588,6 @@ def solve_level(
             p_idx = model.screw_plank[s_idx]
             if model.plank_frozen_positions[p_idx]:
                 score += 60
-            # Prefer clearing planks that occlude other screws.
             score += model.plank_occluded_count[p_idx] * 12
             scored_moves.append((score, s_idx))
 
@@ -532,7 +623,6 @@ def solve_level(
 
         return None
 
-    # Allow deep recursion for up to ~80 screws.
     old_limit = sys.getrecursionlimit()
     if old_limit < model.num_screws + 200:
         sys.setrecursionlimit(model.num_screws + 200)
@@ -566,11 +656,10 @@ def greedy_play(level: dict, seed: int) -> Tuple[bool, int]:
     peak_slots = 0
 
     while pinned_mask != 0:
-        clickable = _get_clickable_screws(model, pinned_mask, thaw_state)
+        clickable = _get_clickable_screws(model, pinned_mask, thaw_state, removal_count)
         if not clickable:
             return False, peak_slots
 
-        # Pure naive player: pick a random available screw (or top-left on seed == 0).
         if seed == 0:
             clickable.sort(key=lambda idx: (-model.screw_layer[idx], model.screw_y[idx], model.screw_x[idx]))
             pick = clickable[0]
@@ -588,7 +677,6 @@ def greedy_play(level: dict, seed: int) -> Tuple[bool, int]:
             pick,
         )
         if nxt is None:
-            # If failure was due to temp slot overflow, peak reached MAX_TEMP_SLOTS.
             return False, max(peak_slots, len(temp_slots))
 
         pinned_mask, thaw_state, boxes, q_idx, temp_slots, removal_count, step_peak = nxt
@@ -613,7 +701,6 @@ def evaluate_anti_greedy(
     wins = 0
     peaks: List[int] = []
     for i in range(num_trials):
-        # seed 0 tests top-left naive clicking; 1..N-1 test random naive clicking.
         seed = 0 if i == 0 else (base_seed + level_id * 97 + i)
         w, p = greedy_play(level, seed)
         if w:
@@ -624,21 +711,17 @@ def evaluate_anti_greedy(
     avg_peak = sum(peaks) / max(1, len(peaks))
     max_peak = max(peaks) if peaks else 0
 
-    # Hard rejection rule: greedy wins easily AND peak temp-slot usage <= 1.
     if win_rate >= 0.75 and max_peak <= 1:
         return False, win_rate, avg_peak, max_peak
 
     if level_id <= 2:
-        # Tutorial levels: must force at least 1 temp-slot use on the solution path.
         ok = sol_peak_temp >= 1 and max_peak >= 1
         return ok, win_rate, avg_peak, max_peak
 
     if level_id <= 10:
-        # Ramp levels: solution peak temp pressure must reach 3-4+, and not trivial.
         ok = (sol_peak_temp >= 3) and (win_rate <= 0.80 or avg_peak >= 2.5)
         return ok, win_rate, avg_peak, max_peak
 
-    # Levels 11-100: target solution peak 3-5, greedy frequently fails or hits >= 3 slots.
     ok = (sol_peak_temp >= 3) and (win_rate <= 0.70 or avg_peak >= 3.0)
     return ok, win_rate, avg_peak, max_peak
 
@@ -745,7 +828,7 @@ def main(argv: Sequence[str] = ()) -> int:
         num_planks = len(level.get("planks", []))
         num_colors = len({s["color"] for s in level.get("screws", [])})
         if not rep.schema_ok:
-            status = f"FAIL(schema)"
+            status = "FAIL(schema)"
         elif not rep.solvable:
             status = "FAIL(unsolvable)"
         elif not rep.anti_greedy_ok:

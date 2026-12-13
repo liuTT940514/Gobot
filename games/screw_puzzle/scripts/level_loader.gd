@@ -1,6 +1,7 @@
+# games/screw_puzzle/scripts/level_loader.gd
 extends Node2D
 class_name LevelLoader
-## 关卡 JSON 动态加载器：实例化木板与螺丝、建立 joint、配置障碍物、初始化箱子队列。
+## 关卡 JSON 动态加载器：实例化木板与螺丝、建立 joint、配置障碍物（冰冻/锁板/炸弹/绳索/百叶窗）、初始化箱子队列。
 
 @export var plank_scene: PackedScene
 @export var screw_scene: PackedScene
@@ -83,6 +84,8 @@ func load_level(level_id: int) -> void:
 			screw.set_frozen(true, int(s_info.get("thaw_neighbors", 2)))
 		if bool(s_info.get("bomb", false)):
 			screw.set_bomb(true, int(s_info.get("fuse", 5)), 0)
+		if bool(s_info.get("shutter", false)):
+			screw.set_shutter(true, int(s_info.get("shutter_phase", 0)), 0)
 		screw.clicked.connect(jam_manager.on_screw_clicked)
 		board_container.add_child(screw)
 		spawned_screws.append(screw)
@@ -93,6 +96,14 @@ func load_level(level_id: int) -> void:
 	for plank in spawned_planks:
 		if plank.is_locked and plank.key_screw_index >= 0 and plank.key_screw_index < spawned_screws.size():
 			spawned_screws[plank.key_screw_index].set_key_screw(true)
+
+	# 绑定绳索伴侣（双向对称，Line2D 挂在 board_container 上，z_index 高于木板、低于 UI）
+	for i in range(screws_data.size()):
+		var s_info = screws_data[i]
+		if s_info.has("rope") and s_info["rope"] != null:
+			var partner_idx := int(s_info["rope"])
+			if partner_idx >= 0 and partner_idx < spawned_screws.size() and partner_idx != i:
+				spawned_screws[i].set_rope_partner(spawned_screws[partner_idx], partner_idx, board_container)
 
 	# 3. 建立 PinJoint2D：优先用显式木板引用，缺失时才回退到点查询
 	for i in range(spawned_screws.size()):

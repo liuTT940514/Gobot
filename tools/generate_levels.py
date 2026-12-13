@@ -3,6 +3,15 @@
 # -*- coding: utf-8 -*-
 """Generate 100 challenging, solver-verified Screw Jam level JSONs.
 
+Mechanic unlock curve:
+  - Levels  1-9 : No obstacles (tutorial & ramp)
+  - Levels 10-19: Frozen only (1-2)
+  - Levels 20-29: + Rope (1-2 pairs) & Frozen (+ Locked plank from L25)
+  - Levels 30-34: + Shutter (1-2) interleaved with Frozen/Rope/Locked
+  - Levels 35+  : All 5 mechanics (Frozen, Rope, Locked, Shutter, Bomb) with
+                  varying counts & combinations (hard boss every 5th level,
+                  lighter release level right after).
+
 Usage:
     python tools/generate_levels.py [output_dir]
 """
@@ -43,12 +52,7 @@ SCREW_DY = 20
 
 
 def _level_spec(level_id: int) -> Tuple[int, int, int, bool]:
-    """Return (num_colors, total_screws, num_planks, is_boss) for the difficulty curve.
-
-    - Levels 1-2: tutorial (2-3 colors, 9-12 screws, 2-3 planks)
-    - Levels 3-10: distinct ramp (3-4 colors, 12-21 screws, 3-5 planks)
-    - Levels 11-100: sawtooth wave (4-5 colors, boss every 5th level, lighter release after)
-    """
+    """Return (num_colors, total_screws, num_planks, is_boss) for the difficulty curve."""
     ramp_table: Dict[int, Tuple[int, int, int]] = {
         1: (2, 9, 2),
         2: (3, 12, 3),
@@ -65,8 +69,6 @@ def _level_spec(level_id: int) -> Tuple[int, int, int, bool]:
         c, s, p = ramp_table[level_id]
         return c, s, p, False
 
-    # Levels 11-100: sawtooth with boss on every 5th level (15, 20, ..., 100)
-    # and lighter release level immediately after (16, 21, ..., 96).
     wave_idx = (level_id - 11) // 5  # 0..17
     pos_in_wave = (level_id - 11) % 5  # 0=release, 1, 2, 3, 4=boss
     is_boss = (level_id % 5 == 0)
@@ -82,9 +84,8 @@ def _level_spec(level_id: int) -> Tuple[int, int, int, bool]:
     else:
         groups = min(base_groups + (pos_in_wave // 2), 14)
 
-    # Ensure at least one group per active color.
     groups = max(groups, num_colors)
-    total_screws = groups * BOX_CAPACITY
+    total_screws = min(groups * BOX_CAPACITY, 45)
 
     if is_boss:
         num_planks = min(5 + (1 if level_id >= 45 else 0), 6)
@@ -96,18 +97,88 @@ def _level_spec(level_id: int) -> Tuple[int, int, int, bool]:
     return num_colors, total_screws, num_planks, is_boss
 
 
+def _obstacle_budget(level_id: int, is_boss: bool) -> Dict[str, int]:
+    """Return target obstacle counts (frozen, rope_pairs, locked, shutter, bomb) for level_id."""
+    if level_id <= 9:
+        return {"frozen": 0, "rope_pairs": 0, "locked": 0, "shutter": 0, "bomb": 0}
+
+    if level_id <= 19:
+        frozen = 1 if level_id < 15 else 2
+        return {"frozen": frozen, "rope_pairs": 0, "locked": 0, "shutter": 0, "bomb": 0}
+
+    if level_id <= 29:
+        # Introduce Rope at L20 (1 pair -> 2 pairs), keep Frozen, add Locked at L25+
+        rope_pairs = 1 if level_id < 25 else (2 if is_boss or level_id >= 28 else 1)
+        frozen = 1 if level_id % 2 == 0 else 2
+        locked = 1 if level_id >= 25 else 0
+        return {"frozen": frozen, "rope_pairs": rope_pairs, "locked": locked, "shutter": 0, "bomb": 0}
+
+    if level_id <= 34:
+        # Introduce Shutter at L30 (1-2), interleaved with Frozen, Rope, Locked
+        shutter = 1 if level_id < 32 else 2
+        rope_pairs = 1 if level_id != 34 else 2
+        frozen = 1 if level_id % 2 == 1 else 2
+        locked = 1 if level_id in (31, 33, 34) else 0
+        return {"frozen": frozen, "rope_pairs": rope_pairs, "locked": locked, "shutter": shutter, "bomb": 0}
+
+    # Level 35+: all 5 mechanics present, varying counts & combinations by wave position.
+    pos = level_id % 5  # 0=boss, 1=release, 2/3/4=interleaved combos
+    tier = (level_id - 35) // 15  # 0..4 gradual escalation
+
+    if is_boss:
+        return {
+            "frozen": min(2 + (1 if tier >= 2 else 0), 3),
+            "rope_pairs": 2,
+            "locked": 1,
+            "shutter": min(2 + (1 if tier >= 3 else 0), 3),
+            "bomb": 2,
+        }
+    if pos == 1:
+        # Lighter release level after boss
+        return {
+            "frozen": 1,
+            "rope_pairs": 1,
+            "locked": 0 if tier < 2 else 1,
+            "shutter": 1,
+            "bomb": 0 if level_id < 55 else 1,
+        }
+    if pos == 2:
+        # Rope + Shutter focus
+        return {
+            "frozen": 1,
+            "rope_pairs": 2 if tier >= 1 else 1,
+            "locked": 1,
+            "shutter": 2,
+            "bomb": 1,
+        }
+    if pos == 3:
+        # Bomb + Frozen + Locked focus
+        return {
+            "frozen": min(2 + (1 if tier >= 3 else 0), 3),
+            "rope_pairs": 1,
+            "locked": 1,
+            "shutter": 1,
+            "bomb": 2 if tier >= 1 else 1,
+        }
+    # pos == 4: Pre-boss ramp with all 5 active
+    return {
+        "frozen": 2,
+        "rope_pairs": 2,
+        "locked": 1,
+        "shutter": 2,
+        "bomb": 1 if tier == 0 else 2,
+    }
+
+
 def _build_planks(num_planks: int, rng: random.Random) -> List[dict]:
     """Create staggered overlapping planks across layers 1..MAX_LAYERS."""
     planks: List[dict] = []
-    # Keep planks close enough around the playfield center so higher layers
-    # genuinely occlude lower-layer screws.
     base_cx = rng.randint(340, 380)
     base_cy = rng.randint(570, 640)
     rot_choices = [-30, -20, -15, 0, 15, 20, 30]
 
     for i in range(num_planks):
         layer = min(1 + (i * MAX_LAYERS) // max(1, num_planks), MAX_LAYERS)
-        # Ensure strictly ascending layers when num_planks <= MAX_LAYERS.
         if num_planks <= MAX_LAYERS:
             layer = i + 1
         cx = max(AREA_CX_RANGE[0], min(AREA_CX_RANGE[1], base_cx + rng.randint(-45, 45)))
@@ -132,7 +203,6 @@ def _distribute_screws_to_planks(
 ) -> List[List[str]]:
     """Assign colors to planks so each color total is a multiple of 3 and planks are mixed."""
     total_groups = total_screws // BOX_CAPACITY
-    # Guarantee every active color has at least 1 group of 3.
     color_pool: List[str] = []
     for c in active_colors:
         color_pool.extend([c] * BOX_CAPACITY)
@@ -142,7 +212,6 @@ def _distribute_screws_to_planks(
 
     rng.shuffle(color_pool)
 
-    # Distribute screws across planks (every plank gets at least 3 screws when possible).
     plank_sizes = [total_screws // num_planks] * num_planks
     for i in range(total_screws % num_planks):
         plank_sizes[i] += 1
@@ -155,7 +224,6 @@ def _distribute_screws_to_planks(
         cursor += sz
         plank_colors.append(chunk)
 
-    # Ensure every plank with >= 2 screws has mixed colors (not monochromatic).
     for p_idx, chunk in enumerate(plank_colors):
         if len(chunk) >= 2 and len(set(chunk)) == 1:
             for other_idx in range(num_planks):
@@ -213,16 +281,17 @@ def _inject_obstacles(
     is_boss: bool,
     rng: random.Random,
 ) -> None:
-    """Inject frozen (>=10), locked plank (>=20), and bomb (>=35) obstacles safely."""
-    if level_id < 10 or not planks or not screws:
+    """Inject frozen, rope, locked plank, shutter, and bomb obstacles according to unlock curve."""
+    budget = _obstacle_budget(level_id, is_boss)
+    if not planks or not screws or all(v == 0 for v in budget.values()):
         return
 
     screws_by_plank: Dict[int, List[int]] = {i: [] for i in range(len(planks))}
     for idx, s in enumerate(screws):
         screws_by_plank[s["plank_index"]].append(idx)
 
-    # 1. Frozen screws (level >= 10): plank must have >= 3 screws so >= 2 can thaw it.
-    frozen_target = 1 if level_id < 15 else (2 if not is_boss else 3)
+    # 1. Frozen screws: plank must have >= 3 screws so >= 2 can thaw it.
+    frozen_target = budget["frozen"]
     frozen_count = 0
     candidate_planks = [p for p, s_list in screws_by_plank.items() if len(s_list) >= 3]
     rng.shuffle(candidate_planks)
@@ -237,9 +306,9 @@ def _inject_obstacles(
         screws[pick]["thaw_neighbors"] = 2
         frozen_count += 1
 
-    # 2. Locked plank (level >= 20): lock a lower/mid plank, key on a higher/other unlocked plank.
+    # 2. Locked plank: lock a lower/mid plank, key on a higher/other unlocked non-frozen plank.
     locked_planks = set()
-    if level_id >= 20 and len(planks) >= 2:
+    if budget["locked"] > 0 and len(planks) >= 2:
         sorted_p = sorted(range(len(planks)), key=lambda i: planks[i]["layer"])
         lock_candidates = [i for i in sorted_p[:-1] if len(screws_by_plank[i]) > 0]
         if lock_candidates:
@@ -257,21 +326,74 @@ def _inject_obstacles(
                 planks[locked_p]["key_screw_index"] = key_idx
                 locked_planks.add(locked_p)
 
-    # 3. Bomb screws (level >= 35): place on top-layer unlocked non-frozen screw, fuse >= 3.
-    if level_id >= 35:
-        bomb_target = 1 if (level_id < 60 and not is_boss) else 2
+    # 3. Rope pairs: pair screws on same plank or nearby planks; never self-rope or both frozen.
+    rope_target = budget["rope_pairs"]
+    roped_set = set()
+    if rope_target > 0 and len(screws) >= 4:
+        pair_candidates: List[Tuple[int, int]] = []
+        for i in range(len(screws)):
+            for j in range(i + 1, len(screws)):
+                if screws[i].get("frozen") and screws[j].get("frozen"):
+                    continue
+                same_plank = screws[i]["plank_index"] == screws[j]["plank_index"]
+                dist = math.hypot(screws[i]["x"] - screws[j]["x"], screws[i]["y"] - screws[j]["y"])
+                if same_plank or dist <= 165.0:
+                    pair_candidates.append((i, j))
+        rng.shuffle(pair_candidates)
+        pairs_added = 0
+        for i, j in pair_candidates:
+            if pairs_added >= rope_target:
+                break
+            if i in roped_set or j in roped_set:
+                continue
+            screws[i]["rope"] = j
+            screws[j]["rope"] = i
+            roped_set.add(i)
+            roped_set.add(j)
+            pairs_added += 1
+
+    # 4. Shutter screws: avoid frozen/bomb overlap, and don't make a shutter the only screw of its color on top.
+    shutter_target = budget["shutter"]
+    if shutter_target > 0:
+        color_counts = Counter(s["color"] for s in screws)
+        shutter_candidates = [
+            idx for idx, s in enumerate(screws)
+            if not s.get("frozen")
+            and not s.get("bomb")
+            and color_counts[s["color"]] >= BOX_CAPACITY
+        ]
+        rng.shuffle(shutter_candidates)
+        shutter_used_colors: Counter = Counter()
+        added_shutters = 0
+        for idx in shutter_candidates:
+            if added_shutters >= shutter_target:
+                break
+            c = screws[idx]["color"]
+            # Leave at least 2 non-shutter screws of this color so it's never the sole early source.
+            if shutter_used_colors[c] >= max(1, color_counts[c] - 2):
+                continue
+            screws[idx]["shutter"] = True
+            screws[idx]["shutter_phase"] = added_shutters % 2
+            shutter_used_colors[c] += 1
+            added_shutters += 1
+
+    # 5. Bomb screws: place on top-layer unlocked non-frozen non-shutter screw, fuse >= 4.
+    bomb_target = budget["bomb"]
+    if bomb_target > 0:
         max_layer = max(p["layer"] for p in planks)
         bomb_candidates = [
             idx for idx, s in enumerate(screws)
             if planks[s["plank_index"]]["layer"] == max_layer
             and s["plank_index"] not in locked_planks
             and not s.get("frozen")
+            and not s.get("shutter")
         ]
-        if not bomb_candidates:
+        if len(bomb_candidates) < bomb_target:
             bomb_candidates = [
                 idx for idx, s in enumerate(screws)
                 if s["plank_index"] not in locked_planks
                 and not s.get("frozen")
+                and not s.get("shutter")
             ]
         rng.shuffle(bomb_candidates)
         for pick in bomb_candidates[:bomb_target]:
@@ -303,7 +425,6 @@ def _build_anti_greedy_box_sequence(
 
     rng.shuffle(boxes)
 
-    # Identify the most abundant color on the top layer and push its earliest box back 1-2 positions.
     if top_counts:
         top_abundant_color = top_counts.most_common(1)[0][0]
         if top_abundant_color in boxes[:2] and len(boxes) >= 3:
@@ -312,7 +433,6 @@ def _build_anti_greedy_box_sequence(
             new_idx = min(len(boxes) - 1, idx + shift)
             boxes.insert(new_idx, boxes.pop(idx))
 
-    # Pull a color that has buried/locked screws into the first 2 active boxes.
     if buried_counts and len(boxes) >= 2:
         buried_colors = [c for c, _ in buried_counts.most_common()]
         target = buried_colors[0]
@@ -347,15 +467,11 @@ def generate_validated_level(
     rng: random.Random,
     max_candidates: int = MAX_CANDIDATES_PER_LEVEL,
 ) -> Tuple[dict, ValidationReport, bool]:
-    """Try up to K candidates; return first passing both solvability and anti-greedy filters.
-
-    Returns (level_dict, report, used_fallback).
-    """
+    """Try up to K candidates; return first passing both solvability and anti-greedy filters."""
     best_solvable: Optional[Tuple[dict, ValidationReport]] = None
 
-    for attempt in range(max_candidates):
+    for _attempt in range(max_candidates):
         cand = _generate_candidate(level_id, rng)
-        # Try a few box_sequence shuffles on the same geometry before regenerating geometry.
         for shuffle_try in range(3):
             if shuffle_try > 0:
                 cand = {
