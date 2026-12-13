@@ -21,6 +21,7 @@ func _ready() -> void:
 		_players.append(p)
 
 ## kind: unscrew / screw_in / box_full / blocked / win / fail / ad
+##      thaw(破冰) / bomb_tick(炸弹预警) / smash(砸板) / extra_box(开箱) / life_lost(掉命)
 func play(kind: String) -> void:
 	var stream: AudioStream = _get_tone(kind)
 	if stream == null or _players.is_empty():
@@ -56,6 +57,21 @@ func _tone_config(kind: String) -> Dictionary:
 			return {"freq": 220.0, "dur": 0.30, "wave": WAVE_TRIANGLE, "vol": 0.16}
 		"ad":
 			return {"freq": 523.0, "dur": 0.20, "wave": WAVE_SINE, "vol": 0.14}
+		"thaw":
+			# 破冰：高频短促的清脆碎裂感（方波 + 快速衰减）
+			return {"freq": 1568.0, "dur": 0.12, "wave": WAVE_SQUARE, "vol": 0.12}
+		"bomb_tick":
+			# 炸弹预警：低沉急促的方波哔声
+			return {"freq": 180.0, "dur": 0.14, "wave": WAVE_SQUARE, "vol": 0.15}
+		"smash":
+			# 砸板：低频锯齿 + 稍长的破裂尾音
+			return {"freq": 110.0, "dur": 0.26, "wave": WAVE_SAW, "vol": 0.20}
+		"extra_box":
+			# 开新箱：上行的明亮双音感（三角波）
+			return {"freq": 1174.0, "dur": 0.24, "wave": WAVE_TRIANGLE, "vol": 0.16}
+		"life_lost":
+			# 掉命：下行的低沉音
+			return {"freq": 196.0, "dur": 0.22, "wave": WAVE_SAW, "vol": 0.14}
 		_:
 			return {"freq": 440.0, "dur": 0.08, "wave": WAVE_SINE, "vol": 0.12}
 

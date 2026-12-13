@@ -117,6 +117,7 @@ func decrement_thaw() -> void:
 	thaw_left = maxi(0, thaw_left - 1)
 	if thaw_left <= 0:
 		is_frozen = false
+		AudioManager.play("thaw")
 	_update_visual_state()
 	queue_redraw()
 

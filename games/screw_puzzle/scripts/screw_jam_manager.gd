@@ -154,6 +154,7 @@ func unlock_extra_box(source: String) -> bool:
 			return false
 	max_active_boxes = mini(4, max_active_boxes + 1)
 	active_toolboxes.append(_make_box("none"))
+	AudioManager.play("extra_box")
 	_fill_empty_boxes()
 	if is_game_over:
 		is_game_over = false
@@ -180,6 +181,8 @@ func on_plank_tapped(plank: Plank) -> void:
 		return
 	hammer_mode = false
 	hammer_mode_changed.emit(false)
+	AudioManager.play("smash")
+	JuiceFX.shake(0.18, 6.0)
 
 	var plank_path := plank.get_path()
 	var bound_screws: Array[Screw] = []
@@ -301,6 +304,8 @@ func _on_screw_removed_obstacles(removed_screw: Screw) -> void:
 	for node in tree.get_nodes_in_group("screws"):
 		if node is Screw and node != removed_screw and node.is_pinned and node.is_bomb:
 			if node.update_bomb_countdown(removal_count):
+				AudioManager.play("bomb_tick")
+				JuiceFX.shake(0.25, 10.0)
 				is_game_over = true
 				level_failed.emit("bomb")
 				return

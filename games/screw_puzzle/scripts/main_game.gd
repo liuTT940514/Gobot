@@ -263,6 +263,7 @@ func _on_recovery_continue_pressed() -> void:
 
 func _on_recovery_retry_life_pressed() -> void:
 	if SaveManager.spend_lives(1):
+		AudioManager.play("life_lost")
 		_refresh_economy_labels()
 		if _recovery_panel:
 			_recovery_panel.hide()
