@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://games/screw_puzzle/scripts/plank.gd" id="1_plank"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_plank"]
+size = Vector2(220, 60)
+
+[node name="Plank" type="RigidBody2D"]
+script = ExtResource("1_plank")
+collision_layer = 2
+collision_mask = 3
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("RectangleShape2D_plank")
+
+[node name="Visual" type="Polygon2D" parent="."]
+color = Color(0.902, 0.651, 0.235, 1)
+polygon = PackedVector2Array(-110, -30, 110, -30, 110, 30, -110, 30)

@@ -1,0 +1,17 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://games/screw_puzzle/scripts/screw.gd" id="1_screw"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_click"]
+radius = 22.0
+
+[node name="Screw" type="Area2D"]
+monitoring = true
+monitorable = true
+input_pickable = true
+collision_layer = 64
+collision_mask = 64
+script = ExtResource("1_screw")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_click")

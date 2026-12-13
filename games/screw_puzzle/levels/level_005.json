@@ -1,0 +1,63 @@
+{
+  "level_id": 5,
+  "box_sequence": [
+    "blue",
+    "red"
+  ],
+  "planks": [
+    {
+      "type": "rect_medium",
+      "x": 331,
+      "y": 650,
+      "rot": 30,
+      "layer": 1,
+      "color": "#E6A23C"
+    },
+    {
+      "type": "rect_medium",
+      "x": 351,
+      "y": 676,
+      "rot": -30,
+      "layer": 2,
+      "color": "#67C23A"
+    }
+  ],
+  "screws": [
+    {
+      "x": 253.06,
+      "y": 605.0,
+      "color": "red",
+      "plank_index": 0
+    },
+    {
+      "x": 331.37,
+      "y": 651.37,
+      "color": "red",
+      "plank_index": 0
+    },
+    {
+      "x": 406.94,
+      "y": 698.46,
+      "color": "red",
+      "plank_index": 0
+    },
+    {
+      "x": 267.06,
+      "y": 710.61,
+      "color": "blue",
+      "plank_index": 1
+    },
+    {
+      "x": 352.83,
+      "y": 669.17,
+      "color": "blue",
+      "plank_index": 1
+    },
+    {
+      "x": 425.94,
+      "y": 625.8,
+      "color": "blue",
+      "plank_index": 1
+    }
+  ]
+}

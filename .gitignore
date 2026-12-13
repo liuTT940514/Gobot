@@ -1,0 +1,11 @@
+# Godot 4+ generated cache
+.godot/
+
+# Exported builds
+export/
+build/
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+*.tmp
